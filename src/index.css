@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+/* Tokyo Night, the palette of Ghostty, VS Code, Spotify and ~/.config/gtk-4.0/gtk.css. */
+@theme {
+  --font-sans: "Ubuntu Sans", system-ui, sans-serif;
+  --color-bg: #101018;
+  --color-bg-deep: #0c0c12;
+  --color-card: #16161e;
+  --color-line: #1f2335;
+  --color-line-strong: #283457;
+  --color-fg: #c0caf5;
+  --color-muted: #a9b1d6;
+  --color-faint: #565f89;
+  --color-accent: #bb9af7;
+  --color-blue: #7aa2f7;
+  --color-green: #9ece6a;
+  --color-yellow: #e0af68;
+  --color-red: #f7768e;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background: transparent;
+}
+
+/* Ghostty background-opacity 0.90: the whole window is 90% opaque, 10% of the desktop shows through. */
+body {
+  background: rgba(16, 16, 24, 0.9);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle accent glow on the main action only. */
+.btn-primary {
+  box-shadow: 0 0 10px rgba(187, 154, 247, 0.3);
+}
+
+input::placeholder {
+  color: var(--color-faint);
+}
