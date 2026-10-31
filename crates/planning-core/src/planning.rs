@@ -250,7 +250,7 @@ fn slim(ev: &Value, mine: &HashSet<i64>, now: DateTime<Utc>) -> Result<EventView
     let closes = start - Duration::hours(deadline_hours);
     let count = ev["registrationsCount"].as_i64().unwrap_or(0);
     let max = ev["maxCapacity"].as_i64().filter(|m| *m != 0);
-    let full = max.map_or(false, |m| count >= m);
+    let full = max.is_some_and(|m| count >= m);
     let title = ["fullTitle", "activityName", "title"]
         .iter()
         .map(|k| str_field(ev, k))
@@ -393,6 +393,8 @@ fn audit(entry: Value) {
     }
 }
 
+// Single gate of every write (dry run, kill switch, budget, audit): kept flat on purpose.
+#[allow(clippy::too_many_arguments)]
 fn guarded_write(
     c: &mut Client,
     action: &str,

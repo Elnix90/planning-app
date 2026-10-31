@@ -1,0 +1,210 @@
+import { useEffect, useState } from "react";
+import { api } from "../lib/api";
+import { askPermission, notify, permission, type Permission } from "../lib/notify";
+import { DEFAULT_PREFS, isLinux, THEMES, usePrefs } from "../lib/prefs";
+import { SHORTCUTS } from "../lib/shortcuts";
+import { Button, FieldRow, Kbd, PageHeader, Section, Select, Switch } from "../components/ui";
+
+type Props = { writes: boolean; toast: (text: string) => void };
+
+const REMINDERS = [
+  { value: 0, label: "Pas de rappel" },
+  { value: 10, label: "10 min avant" },
+  { value: 15, label: "15 min avant" },
+  { value: 30, label: "30 min avant" },
+  { value: 60, label: "1 h avant" },
+  { value: 120, label: "2 h avant" },
+];
+
+const REFRESH = [2, 5, 10, 15, 30].map((m) => ({ value: m, label: `Toutes les ${m} min` }));
+
+const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: h, label: `${h}:00` }));
+
+export function Settings({ writes, toast }: Props) {
+  const { prefs, setPrefs } = usePrefs();
+  const [perm, setPerm] = useState<Permission>("unknown");
+
+  useEffect(() => {
+    permission().then(setPerm);
+  }, []);
+
+  const forget = () => {
+    try {
+      ["planning.snapshot", "planning.seenProposals", "planning.reminded"].forEach((k) => localStorage.removeItem(k));
+    } catch {
+      /* nothing stored */
+    }
+    toast("Historique des notifications effacé");
+  };
+
+  return (
+    <div className="space-y-8 pb-10">
+      <PageHeader title="Paramètres" sub="Apparence, notifications et fonctionnement de l'app. Tes règles sont dans Règles." />
+
+      <Section title="Apparence">
+        <div className="px-4 py-4">
+          <p className="mb-3 text-[13px] text-fg">Thème</p>
+          <div role="radiogroup" aria-label="Thème" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {THEMES.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="radio"
+                aria-checked={prefs.theme === t.id}
+                onClick={() => setPrefs({ theme: t.id })}
+                className={`flex items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors ${
+                  prefs.theme === t.id ? "border-accent bg-accent/10" : "border-line hover:border-line-strong"
+                }`}
+              >
+                <span className="flex -space-x-1.5" aria-hidden>
+                  {t.swatch.map((c) => (
+                    <span key={c} className="size-4 rounded-full border border-line-strong" style={{ background: c }} />
+                  ))}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-[13px] text-fg">{t.label}</span>
+                  <span className="block text-[11px] text-faint">
+                    {t.dark === null ? "Suit le mode du système" : t.dark ? "Sombre" : "Clair"}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <FieldRow
+          label="Fenêtre transparente"
+          hint={isLinux ? "Laisse voir le bureau à 10 %, comme Ghostty." : "Disponible sous Linux uniquement."}
+        >
+          <Switch
+            label="Fenêtre transparente"
+            checked={isLinux && prefs.transparency}
+            disabled={!isLinux}
+            onChange={(v) => setPrefs({ transparency: v })}
+          />
+        </FieldRow>
+        <FieldRow label="Heures affichées dans la semaine" hint="La grille s'élargit si une activité tombe en dehors.">
+          <span className="flex items-center gap-2 text-[13px] text-muted">
+            <Select label="Début" value={prefs.hourStart} options={HOURS.slice(0, 13)} onChange={(v) => setPrefs({ hourStart: v })} />
+            à
+            <Select label="Fin" value={prefs.hourEnd} options={HOURS.slice(12)} onChange={(v) => setPrefs({ hourEnd: v })} />
+          </span>
+        </FieldRow>
+      </Section>
+
+      <Section title="Notifications">
+        <FieldRow
+          label="Notifications du système"
+          hint={
+            perm === "granted"
+              ? "Autorisées. Elles s'affichent quand la fenêtre n'est pas au premier plan."
+              : perm === "denied"
+                ? "Refusées. Autorise « Planning » dans les réglages de notifications de ton système."
+                : "Pas encore autorisées."
+          }
+        >
+          {perm === "granted" ? (
+            <Button variant="outline" onClick={() => notify("Planning", "Les notifications fonctionnent.")}>
+              Tester
+            </Button>
+          ) : (
+            <Button variant="outline" onClick={() => askPermission().then(setPerm)}>
+              Autoriser
+            </Button>
+          )}
+        </FieldRow>
+        <FieldRow label="Modifications du planning" hint="Activité ajoutée, retirée ou déplacée sur les 4 prochaines semaines.">
+          <Switch label="Modifications du planning" checked={prefs.notifyChanges} onChange={(v) => setPrefs({ notifyChanges: v })} />
+        </FieldRow>
+        <FieldRow label="Nouvelles propositions" hint="Une activité ouverte correspond à tes règles.">
+          <Switch label="Nouvelles propositions" checked={prefs.notifyProposals} onChange={(v) => setPrefs({ notifyProposals: v })} />
+        </FieldRow>
+        <FieldRow label="Rappel avant une activité" hint="Pour les activités où tu es inscrit, quand l'app est ouverte.">
+          <Select label="Rappel" value={prefs.reminderMinutes} options={REMINDERS} onChange={(v) => setPrefs({ reminderMinutes: v })} />
+        </FieldRow>
+      </Section>
+
+      <Section title="Général">
+        <FieldRow label="Page d'ouverture">
+          <Select
+            label="Page d'ouverture"
+            value={prefs.startPage}
+            options={[
+              { value: "inbox", label: "Propositions" },
+              { value: "week", label: "Semaine" },
+            ]}
+            onChange={(v) => setPrefs({ startPage: v })}
+          />
+        </FieldRow>
+        <FieldRow label="Actualisation automatique" hint="Vérifie aussi les modifications du planning.">
+          <Select label="Actualisation" value={prefs.refreshMinutes} options={REFRESH} onChange={(v) => setPrefs({ refreshMinutes: v })} />
+        </FieldRow>
+      </Section>
+
+      <Section title="Inscriptions">
+        <FieldRow
+          label={writes ? "Inscriptions activées" : "Lecture seule"}
+          hint={
+            writes
+              ? "Chaque inscription est vérifiée puis confirmée. 5 inscriptions au plus par lancement, toutes notées dans audit.jsonl."
+              : "Lance l'app avec EPIPLAN_ENABLE_WRITES=1 pour pouvoir t'inscrire. Le lanceur du menu le fait déjà."
+          }
+        >
+          <span className={`size-2 rounded-full ${writes ? "bg-green" : "bg-yellow"}`} aria-hidden />
+        </FieldRow>
+      </Section>
+
+      <Section title="Données">
+        <FieldRow label="Dossier de configuration" hint="Règles, jetons de connexion (lisibles par toi seul) et journal des inscriptions.">
+          <code className="text-xs text-muted">~/.config/epiplan</code>
+        </FieldRow>
+        <FieldRow label="Activités ignorées" hint="Les fait réapparaître dans Propositions.">
+          <Button
+            variant="outline"
+            onClick={async () => {
+              await api.setRefused([]);
+              toast("Activités ignorées réaffichées");
+            }}
+          >
+            Réafficher
+          </Button>
+        </FieldRow>
+        <FieldRow label="Historique des notifications" hint="La prochaine vérification repartira de zéro, sans rien annoncer.">
+          <Button variant="outline" onClick={forget}>
+            Effacer
+          </Button>
+        </FieldRow>
+        <FieldRow label="Préférences de l'app" hint="Thème, notifications et réglages ci-dessus. Tes règles ne changent pas.">
+          <Button
+            variant="danger"
+            onClick={() => {
+              setPrefs(DEFAULT_PREFS);
+              toast("Préférences réinitialisées");
+            }}
+          >
+            Réinitialiser
+          </Button>
+        </FieldRow>
+      </Section>
+
+      <Section title="Raccourcis clavier">
+        <ul className="grid gap-x-6 sm:grid-cols-2">
+          {SHORTCUTS.map((s) => (
+            <li key={s.label + s.keys.join()} className="flex items-center justify-between gap-3 border-b border-line px-4 py-2 text-[13px]">
+              <span className="text-muted">
+                {s.label}
+                {s.where && <span className="text-faint"> ({s.where})</span>}
+              </span>
+              <span className="flex shrink-0 gap-1">
+                {s.keys.map((k) => (
+                  <Kbd key={k}>{k}</Kbd>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <p className="text-center text-xs text-faint">Planning 0.2.1, données my.epitech.eu</p>
+    </div>
+  );
+}

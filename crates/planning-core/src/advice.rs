@@ -147,7 +147,7 @@ pub fn advise(events: &[EventView], modules: &[ModuleView], s: &Settings, now: D
         .into_iter()
         .map(|(reason, count)| SkipCount { reason, count })
         .collect();
-    skipped.sort_by(|a, b| b.count.cmp(&a.count));
+    skipped.sort_by_key(|s| std::cmp::Reverse(s.count));
     (picks, skipped)
 }
 

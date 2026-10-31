@@ -1,5 +1,17 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { frenchError } from "./errors";
 import type { ActionResult, Advice, EventDetail, ModuleView, Profile, Settings, WeekItem } from "./types";
+
+/** Every failure reaches the UI as a French sentence (see errors.ts). */
+async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await tauriInvoke<T>(cmd, args);
+  } catch (e) {
+    throw frenchError(e);
+  }
+}
+
+const translated = (r: ActionResult): ActionResult => (r.error ? { ...r, error: frenchError(r.error) } : r);
 
 // One typed wrapper per Rust command (src-tauri/src/main.rs).
 export const api = {
@@ -9,8 +21,8 @@ export const api = {
   eventDetail: (id: number) => invoke<EventDetail>("event_detail", { id }),
   advice: (start: string) => invoke<Advice>("advice", { start }),
   register: (id: number, slot: number | null, dryRun: boolean, allowOverlap = false) =>
-    invoke<ActionResult>("register", { id, slot, dryRun, allowOverlap }),
-  unregister: (id: number, dryRun: boolean) => invoke<ActionResult>("unregister", { id, dryRun }),
+    invoke<ActionResult>("register", { id, slot, dryRun, allowOverlap }).then(translated),
+  unregister: (id: number, dryRun: boolean) => invoke<ActionResult>("unregister", { id, dryRun }).then(translated),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { newSettings: settings }),
   getRefused: () => invoke<number[]>("get_refused"),

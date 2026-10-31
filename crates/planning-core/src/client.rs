@@ -181,11 +181,7 @@ impl Client {
 
     /// Refresh is dead: silent Microsoft SSO through epilogin.py, which rewrites tokens.json.
     fn sso_login(&mut self, reason: &str) -> Result<(), String> {
-        let venv_python = self.sso_script.parent().map(|d| d.join(".venv/bin/python"));
-        let python = match venv_python {
-            Some(p) if p.exists() => p,
-            _ => PathBuf::from("python3"),
-        };
+        let python = python_for(&self.sso_script);
         let out = Command::new(python)
             .arg(&self.sso_script)
             .arg("refresh")
@@ -219,14 +215,26 @@ pub fn default_sso_script() -> PathBuf {
         .join("epilogin.py")
 }
 
+/// Python of the script's virtualenv if there is one, else the system interpreter.
+/// Layout and names differ on Windows (`.venv\Scripts\python.exe`, `python`).
+fn python_for(script: &Path) -> PathBuf {
+    let venv = if cfg!(windows) { ".venv/Scripts/python.exe" } else { ".venv/bin/python" };
+    match script.parent().map(|d| d.join(venv)) {
+        Some(p) if p.exists() => p,
+        _ => PathBuf::from(if cfg!(windows) { "python" } else { "python3" }),
+    }
+}
+
+/// Writes a secret file readable by the user only (0600 on Unix).
+/// On Windows the file inherits the ACL of the user's profile folder, which is already private.
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| e.to_string())?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| e.to_string())?;
     file.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }

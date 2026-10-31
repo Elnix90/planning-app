@@ -52,7 +52,7 @@ where
 
 #[tauri::command]
 async fn profile(app: AppHandle) -> Result<Value, String> {
-    run(app, |c| planning::profile(c)).await
+    run(app, planning::profile).await
 }
 
 /// One planning activity together with what the rules say about it.
@@ -82,7 +82,7 @@ async fn week(app: AppHandle, start: String, end: String) -> Result<Vec<WeekItem
 
 #[tauri::command]
 async fn modules(app: AppHandle) -> Result<Vec<ModuleView>, String> {
-    run(app, |c| planning::modules(c)).await
+    run(app, planning::modules).await
 }
 
 #[tauri::command]
@@ -142,6 +142,18 @@ fn writes_enabled() -> bool {
 
 fn main() {
     tauri::Builder::default()
+        // A second launch focuses the existing window instead of opening another one
+        // (two windows would poll my.epitech.eu twice and send every notification twice).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        // Remembers size, position and maximised state between launches.
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(Mutex::new(None::<Client>))
         .invoke_handler(tauri::generate_handler![
             profile,

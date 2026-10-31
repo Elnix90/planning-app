@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { EXAM_COLOR, moduleColor } from "../lib/colors";
 import { hm, longDay } from "../lib/format";
 import type { ActionResult, EventDetail, EventView } from "../lib/types";
-import { Button, Modal, Pill } from "./ui";
+import { Button, Panel, Pill } from "./ui";
 
 type Props = {
   eventId: number;
@@ -39,25 +40,22 @@ export function EventDialog({ eventId, writes, onClose, onChanged, notify }: Pro
       .catch((e) => setError(String(e)));
   }, [eventId]);
 
-  if (error) {
-    return (
-      <Modal title="Activité" onClose={onClose}>
-        <p className="text-sm text-red">{error}</p>
-      </Modal>
-    );
-  }
   if (!detail) {
     return (
-      <Modal title="Activité" onClose={onClose}>
-        <p className="text-sm text-muted">Chargement…</p>
-      </Modal>
+      <Panel label="Activité" onClose={onClose}>
+        <div className="p-6 text-[13px]">
+          {error ? <p className="text-red">{error}</p> : <p className="text-muted">Chargement…</p>}
+        </div>
+      </Panel>
     );
   }
 
   const ev = detail.event;
   const status = statusOf(ev);
-  const freeSlots = detail.slots.filter((s) => !s.taken);
+  const color = ev.isExam ? EXAM_COLOR : moduleColor(ev.module.code);
+  const mySlot = detail.slots.find((s) => s.mine);
   const needsSlot = ev.usesSlots && slot === null;
+  const fill = ev.seats.max ? Math.min(100, (ev.seats.registered / ev.seats.max) * 100) : 0;
 
   const check = async (kind: Pending["kind"]) => {
     setBusy(true);
@@ -65,7 +63,7 @@ export function EventDialog({ eventId, writes, onClose, onChanged, notify }: Pro
     try {
       const result =
         kind === "register" ? await api.register(ev.id, slot, true) : await api.unregister(ev.id, true);
-      if (!result.ok) setError(result.error ?? "Action impossible");
+      if (!result.ok) setError(result.error ?? "Action impossible.");
       else setPending({ kind, result });
     } catch (e) {
       setError(String(e));
@@ -79,11 +77,9 @@ export function EventDialog({ eventId, writes, onClose, onChanged, notify }: Pro
     setBusy(true);
     try {
       const result =
-        pending.kind === "register"
-          ? await api.register(ev.id, slot, false)
-          : await api.unregister(ev.id, false);
+        pending.kind === "register" ? await api.register(ev.id, slot, false) : await api.unregister(ev.id, false);
       if (!result.ok) {
-        setError(result.error ?? "Échec");
+        setError(result.error ?? "L'action a échoué.");
         setPending(null);
         return;
       }
@@ -98,68 +94,126 @@ export function EventDialog({ eventId, writes, onClose, onChanged, notify }: Pro
   };
 
   return (
-    <Modal title={ev.title} onClose={onClose}>
-      <div className="space-y-5">
-        <div className="space-y-1 text-sm text-muted">
-          <p>
-            {longDay(ev.start)} · {hm(ev.start)}–{hm(ev.end)} · {ev.module.code}
-          </p>
-          <div className="flex items-center gap-2">
-            <Pill tone={status.tone}>{status.label}</Pill>
-            {ev.seats.max !== null && (
-              <span>
-                {ev.seats.registered}/{ev.seats.max} places
-              </span>
-            )}
-          </div>
+    <Panel label={ev.title} onClose={onClose}>
+      <div className="h-1 shrink-0" style={{ background: color }} />
+      <div className="flex items-start justify-between gap-3 px-6 pt-5">
+        <div className="min-w-0">
+          {ev.isExam && <p className="mb-1 text-xs font-medium text-red">Examen</p>}
+          <h2 className="text-lg leading-snug font-medium text-fg">{ev.title}</h2>
         </div>
+        <Button title="Fermer (Échap)" onClick={onClose}>
+          ✕
+        </Button>
+      </div>
 
-        {detail.description && <p className="text-sm leading-relaxed text-muted">{detail.description}</p>}
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+        <dl className="grid grid-cols-[5.5rem_1fr] gap-x-3 gap-y-2.5 text-[13px]">
+          <dt className="text-faint">Quand</dt>
+          <dd className="text-fg">
+            {longDay(ev.start)}, {hm(ev.start)}–{hm(ev.end)}
+          </dd>
+          <dt className="text-faint">Module</dt>
+          <dd className="text-fg">
+            <span className="mr-2 inline-block size-2 rounded-[3px]" style={{ background: moduleColor(ev.module.code) }} />
+            {ev.module.name}
+            <span className="block text-xs text-faint">
+              {ev.module.code}
+              {detail.moduleRegistered ? ", tu y es inscrit" : ", tu n'y es pas inscrit"}
+            </span>
+          </dd>
+          <dt className="text-faint">Statut</dt>
+          <dd>
+            <Pill tone={status.tone}>{status.label}</Pill>
+          </dd>
+          {ev.seats.max !== null && (
+            <>
+              <dt className="text-faint">Places</dt>
+              <dd>
+                <span className="text-fg">
+                  {ev.seats.registered} sur {ev.seats.max}
+                </span>
+                <span className="mt-1.5 block h-1 rounded-full bg-line">
+                  <span
+                    className={`block h-1 rounded-full ${ev.seats.full ? "bg-red" : "bg-blue"}`}
+                    style={{ width: `${fill}%` }}
+                  />
+                </span>
+              </dd>
+            </>
+          )}
+        </dl>
 
-        {ev.usesSlots && (
-          <div className="space-y-2">
-            <p className="text-sm font-semibold text-fg">Créneaux</p>
-            {freeSlots.length === 0 ? (
-              <p className="text-sm text-muted">Aucun créneau libre.</p>
+        {ev.usesSlots && ev.registered && (
+          <p className="text-[13px] text-muted">
+            {mySlot ? (
+              <>
+                Ton créneau : <span className="text-green">{hm(mySlot.start)}–{hm(mySlot.end)}</span>
+              </>
             ) : (
-              <select
-                value={slot ?? ""}
-                onChange={(e) => setSlot(Number(e.target.value))}
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-fg"
-              >
-                {freeSlots.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {hm(s.start)}–{hm(s.end)}
-                  </option>
-                ))}
-              </select>
+              "Ton créneau est visible sur myEpitech."
             )}
-          </div>
+          </p>
         )}
 
-        {error && <p className="text-sm text-red">{error}</p>}
+        {ev.usesSlots && !ev.registered && ev.registrationOpen && (
+          <fieldset>
+            <legend className="mb-2 text-[13px] font-medium text-fg">Choisis un créneau</legend>
+            {detail.slots.length === 0 ? (
+              <p className="text-[13px] text-muted">Aucun créneau publié pour l'instant.</p>
+            ) : (
+              <div className="grid grid-cols-3 gap-1.5">
+                {detail.slots.map((s) => (
+                  <label
+                    key={s.id}
+                    className={`flex h-8 cursor-pointer items-center justify-center rounded-md border text-[13px] transition-colors ${
+                      s.mine
+                        ? "border-green/60 text-green"
+                        : s.taken
+                          ? "cursor-default border-line text-faint line-through"
+                          : slot === s.id
+                            ? "border-accent bg-accent/15 text-fg"
+                            : "border-line text-muted hover:border-line-strong hover:text-fg"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="slot"
+                      className="sr-only"
+                      disabled={s.taken}
+                      checked={slot === s.id}
+                      onChange={() => setSlot(s.id)}
+                    />
+                    {hm(s.start)}
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
+        )}
 
+        {detail.description && (
+          <p className="max-w-prose text-[13px] leading-relaxed whitespace-pre-line text-muted">{detail.description}</p>
+        )}
+      </div>
+
+      <div className="shrink-0 border-t border-line px-6 py-4">
+        {error && <p className="mb-3 text-[13px] text-red">{error}</p>}
         {pending ? (
-          <div className="space-y-3 rounded-xl border border-line-strong p-4">
-            <p className="text-sm text-fg">
-              {pending.kind === "register" ? "Confirmer l'inscription à" : "Confirmer la désinscription de"}{" "}
-              <span className="font-semibold">{ev.title}</span> ?
+          <div className="space-y-3">
+            <p className="text-[13px] text-fg">
+              {pending.kind === "register" ? "Tout est vérifié. Confirmer l'inscription ?" : "Confirmer la désinscription ?"}
             </p>
             <div className="flex justify-end gap-2">
               <Button onClick={() => setPending(null)}>Annuler</Button>
-              <Button
-                variant={pending.kind === "register" ? "primary" : "danger"}
-                disabled={busy}
-                onClick={confirm}
-              >
-                {pending.kind === "register" ? "Confirmer" : "Se désinscrire"}
+              <Button variant={pending.kind === "register" ? "primary" : "danger"} disabled={busy} onClick={confirm}>
+                {pending.kind === "register" ? "S'inscrire" : "Se désinscrire"}
               </Button>
             </div>
           </div>
         ) : (
           <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-muted">
-              {writes ? "Vérification avant chaque action." : "Lecture seule : relance avec EPIPLAN_ENABLE_WRITES=1."}
+            <p className="text-xs text-faint">
+              {writes ? "Chaque action est vérifiée avant d'être envoyée." : "Lecture seule : lance avec EPIPLAN_ENABLE_WRITES=1."}
             </p>
             {ev.registered ? (
               <Button variant="danger" disabled={busy || !writes} onClick={() => check("unregister")}>
@@ -169,13 +223,13 @@ export function EventDialog({ eventId, writes, onClose, onChanged, notify }: Pro
               ev.registrationOpen &&
               !ev.seats.full && (
                 <Button variant="primary" disabled={busy || !writes || needsSlot} onClick={() => check("register")}>
-                  S'inscrire
+                  {needsSlot ? "Choisis un créneau" : "Vérifier et s'inscrire"}
                 </Button>
               )
             )}
           </div>
         )}
       </div>
-    </Modal>
+    </Panel>
   );
 }
