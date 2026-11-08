@@ -1,3 +1,10 @@
 [workspace]
 resolver = "2"
 members = ["crates/planning-core", "src-tauri"]
+
+# Smaller, slightly faster binary. No `panic = "abort"`: a panic in a command must stay an error
+# for that command (the shared locks recover from it), not close the app.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

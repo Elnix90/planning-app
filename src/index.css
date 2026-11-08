@@ -179,10 +179,13 @@ input::placeholder {
   color: var(--color-faint);
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  border-radius: 6px;
+/* In the base layer so utilities like outline-none can override it (dialog containers). */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
 }
 
 /* Proposals in the week grid: a dashed outline drawn in the module colour. */

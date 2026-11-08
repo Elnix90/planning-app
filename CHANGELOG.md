@@ -1,5 +1,30 @@
 # Journal des versions
 
+## 0.2.3 — 2026-11-01
+
+- Chaque personne suivie a sa propre couleur, la même partout (grille, listes, fiche, Règles).
+- Grille : les blocs assez hauts affichent les prénoms (« Prénom, Prénom et Prénom »), les petits gardent les pastilles.
+- Fiche d'activité : « Personnes que tu suis » en grandes cartes avec leur heure de passage, puis « Autres inscrits ». Bouton « Suivre » / « Ne plus suivre » sur chaque nom.
+- Créneaux remplis dans l'ordre (soutenances…) : seuls les créneaux du premier horaire encore libre sont proposés, les suivants apparaissent en pointillés. La vérification le détecte avant l'inscription, au lieu de l'erreur « HTTP 409: You must fill the current slot block… ».
+- Barre latérale : liste des personnes suivies et nombre d'activités communes sur 4 semaines. Un clic filtre la semaine sur cette personne, un second clic retire le filtre.
+- Règles : les noms gardent leur écriture (plus de mise en minuscules), sans doublon quelle que soit l'orthographe.
+- Plus rapide : ouvrir une fiche ou s'inscrire n'attend plus le chargement des personnes suivies, chaque activité n'est demandée qu'une fois par actualisation, et la même semaine n'est plus téléchargée plusieurs fois de suite (cache de 30 s, vidé par `Ctrl R` et après chaque inscription).
+- Changer de page, revenir à une semaine déjà vue ou rouvrir une activité ne recharge plus rien jusqu'à la prochaine actualisation. Après une actualisation, l'ancien affichage reste visible pendant le chargement.
+- Semaine : la période d'avant et celle d'après se chargent en arrière-plan, `←` / `→` sont instantanés (jusqu'à « Mois »).
+- Le dernier planning, les propositions et les modules sont gardés sur le disque : ils s'affichent dès le lancement, puis se mettent à jour. Hors ligne, ils restent affichés avec « Pas à jour (chargé à 14:32) ». Les listes d'inscrits ne sont jamais enregistrées.
+- Propositions : « S'inscrire » sur une activité qui chevauche une de tes inscriptions (ex. Bootstrap et Kick-off de my_sudo) ouvre la fiche avec la question « T'inscrire quand même ? », au lieu de refuser.
+- Requêtes en parallèle : les personnes suivies se chargent 6 activités à la fois (40 activités : 3,2 s → environ 1 s), une semaine envoie ses 2 requêtes ensemble, et ouvrir une fiche n'attend plus qu'une autre page ait fini de charger. Un jeton expiré n'est renouvelé qu'une fois, même si plusieurs requêtes le découvrent en même temps.
+- Binaire release 2 fois plus petit (24 → 11 Mo).
+- Plus solide : une erreur inattendue dans une commande ne bloque plus toutes les suivantes jusqu'au redémarrage.
+- Tests des inscriptions et désinscriptions (simulation, interrupteur, budget, journal, refus, créneaux, chevauchements) sans réseau et sans toucher à `~/.config` : 65 tests au total.
+
+## 0.2.2 — 2026-11-01
+
+- Fiche d'activité : liste des inscrits, les personnes suivies en tête et surlignées, ton créneau et celui des autres pour les activités à créneaux, recherche par nom.
+- Personnes suivies visibles partout : contour et initiales dans la grille, « avec Prénom et Prénom » dans la liste, filtre « Avec des personnes que je suis ».
+- Propositions : les activités ouvertes où une personne suivie est inscrite sont proposées, même sans mot-clé.
+- Ces noms restent dans l'app : ils ne sont jamais envoyés au serveur MCP ni à l'agent.
+
 ## 0.2.1 — 2026-10-31
 
 Audit qualité.

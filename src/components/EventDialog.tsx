@@ -1,19 +1,26 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { useCached } from "../lib/cache";
 import { EXAM_COLOR, moduleColor } from "../lib/colors";
 import { hm, longDay } from "../lib/format";
-import type { ActionResult, EventDetail, EventView } from "../lib/types";
+import type { ActionResult, Conflict, EventDetail, EventView } from "../lib/types";
+import { Attendees } from "./Attendees";
 import { Button, Panel, Pill } from "./ui";
 
 type Props = {
   eventId: number;
+  /** Refresh counter of App: the detail is reloaded at each refresh. */
+  version: number;
   writes: boolean;
+  /** Start the registration check as soon as the activity is loaded (from Propositions). */
+  startRegister?: boolean;
   onClose: () => void;
   onChanged: () => void;
   notify: (text: string) => void;
 };
 
-type Pending = { kind: "register" | "unregister"; result: ActionResult };
+/** `overlaps`: registering anyway despite these activities (sent with allowOverlap). */
+type Pending = { kind: "register" | "unregister"; result: ActionResult; overlaps?: Conflict[] };
 
 export function statusOf(ev: EventView): { label: string; tone: "ok" | "open" | "closed" | "full" } {
   if (ev.registered) return { label: "Inscrit", tone: "ok" };
@@ -22,29 +29,61 @@ export function statusOf(ev: EventView): { label: string; tone: "ok" | "open" | 
   return { label: "Ouvert", tone: "open" };
 }
 
-export function EventDialog({ eventId, writes, onClose, onChanged, notify }: Props) {
-  const [detail, setDetail] = useState<EventDetail | null>(null);
+export function EventDialog({ eventId, version, writes, startRegister, onClose, onChanged, notify }: Props) {
+  // Reopening an activity is instant until the next refresh (lib/cache.ts).
+  const { data: detail, error: loadError } = useCached<EventDetail>(`event:${eventId}`, version, () =>
+    api.eventDetail(eventId),
+  );
   const [error, setError] = useState<string | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Preselect the first slot open to booking, and again if the chosen one was taken (or closed) meanwhile.
   useEffect(() => {
-    api
-      .eventDetail(eventId)
-      .then((d) => {
-        setDetail(d);
-        const free = d.slots.find((s) => !s.taken);
-        setSlot(free ? free.id : null);
-      })
-      .catch((e) => setError(String(e)));
-  }, [eventId]);
+    if (!detail) return;
+    setSlot((chosen) => {
+      const open = detail.slots.filter((s) => !s.taken && !s.locked);
+      return open.some((s) => s.id === chosen) ? chosen : (open[0]?.id ?? null);
+    });
+  }, [detail]);
+
+  const check = async (kind: Pending["kind"]) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result =
+        kind === "register" ? await api.register(eventId, slot, true) : await api.unregister(eventId, true);
+      const overlaps = result.conflicts ?? [];
+      if (kind === "register" && !result.ok && overlaps.length > 0) {
+        // Overlap only: check everything else again without it, then let me decide.
+        const again = await api.register(eventId, slot, true, true);
+        if (!again.ok) setError(again.error ?? "Action impossible.");
+        else setPending({ kind, result: again, overlaps });
+      } else if (!result.ok) setError(result.error ?? "Action impossible.");
+      else setPending({ kind, result });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Opened from "S'inscrire" in Propositions: run the check at once, so the overlap question shows directly.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!startRegister || !writes || !detail || autoStarted.current) return;
+    autoStarted.current = true;
+    void check("register");
+    // `check` is a fresh closure each render; this runs once, when the detail arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startRegister, writes, detail]);
 
   if (!detail) {
     return (
       <Panel label="Activité" onClose={onClose}>
         <div className="p-6 text-[13px]">
-          {error ? <p className="text-red">{error}</p> : <p className="text-muted">Chargement…</p>}
+          {(error ?? loadError) ? <p className="text-red">{error ?? loadError}</p> : <p className="text-muted">Chargement…</p>}
         </div>
       </Panel>
     );
@@ -54,30 +93,20 @@ export function EventDialog({ eventId, writes, onClose, onChanged, notify }: Pro
   const status = statusOf(ev);
   const color = ev.isExam ? EXAM_COLOR : moduleColor(ev.module.code);
   const mySlot = detail.slots.find((s) => s.mine);
+  /** Start of the block open to booking, when the slots fill in order. */
+  const openSlot = detail.slots.find((s) => !s.taken && !s.locked);
+  const openFrom = openSlot ? hm(openSlot.start) : null;
   const needsSlot = ev.usesSlots && slot === null;
   const fill = ev.seats.max ? Math.min(100, (ev.seats.registered / ev.seats.max) * 100) : 0;
-
-  const check = async (kind: Pending["kind"]) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const result =
-        kind === "register" ? await api.register(ev.id, slot, true) : await api.unregister(ev.id, true);
-      if (!result.ok) setError(result.error ?? "Action impossible.");
-      else setPending({ kind, result });
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const confirm = async () => {
     if (!pending) return;
     setBusy(true);
     try {
       const result =
-        pending.kind === "register" ? await api.register(ev.id, slot, false) : await api.unregister(ev.id, false);
+        pending.kind === "register"
+          ? await api.register(ev.id, slot, false, Boolean(pending.overlaps))
+          : await api.unregister(ev.id, false);
       if (!result.ok) {
         setError(result.error ?? "L'action a échoué.");
         setPending(null);
@@ -161,35 +190,48 @@ export function EventDialog({ eventId, writes, onClose, onChanged, notify }: Pro
             {detail.slots.length === 0 ? (
               <p className="text-[13px] text-muted">Aucun créneau publié pour l'instant.</p>
             ) : (
-              <div className="grid grid-cols-3 gap-1.5">
-                {detail.slots.map((s) => (
-                  <label
-                    key={s.id}
-                    className={`flex h-8 cursor-pointer items-center justify-center rounded-md border text-[13px] transition-colors ${
-                      s.mine
-                        ? "border-green/60 text-green"
-                        : s.taken
-                          ? "cursor-default border-line text-faint line-through"
-                          : slot === s.id
-                            ? "border-accent bg-accent/15 text-fg"
-                            : "border-line text-muted hover:border-line-strong hover:text-fg"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="slot"
-                      className="sr-only"
-                      disabled={s.taken}
-                      checked={slot === s.id}
-                      onChange={() => setSlot(s.id)}
-                    />
-                    {hm(s.start)}
-                  </label>
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {detail.slots.map((s) => (
+                    <label
+                      key={s.id}
+                      title={s.locked && openFrom ? `Ouvrira quand les créneaux de ${openFrom} seront pris` : undefined}
+                      className={`flex h-8 cursor-pointer items-center justify-center rounded-md border text-[13px] transition-colors ${
+                        s.mine
+                          ? "border-green/60 text-green"
+                          : s.taken
+                            ? "cursor-default border-line text-faint line-through"
+                            : s.locked
+                              ? "cursor-default border-dashed border-line text-faint"
+                              : slot === s.id
+                                ? "border-accent bg-accent/15 text-fg"
+                                : "border-line text-muted hover:border-line-strong hover:text-fg"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="slot"
+                        className="sr-only"
+                        disabled={s.taken || s.locked}
+                        checked={slot === s.id}
+                        onChange={() => setSlot(s.id)}
+                      />
+                      {hm(s.start)}
+                    </label>
+                  ))}
+                </div>
+                {openFrom && detail.slots.some((s) => s.locked) && (
+                  <p className="mt-2 text-xs text-muted">
+                    Les créneaux se remplissent dans l'ordre : ceux de {openFrom} d'abord. Les suivants (en pointillés)
+                    ouvriront ensuite.
+                  </p>
+                )}
+              </>
             )}
           </fieldset>
         )}
+
+        <Attendees eventId={ev.id} count={ev.seats.registered} version={version} />
 
         {detail.description && (
           <p className="max-w-prose text-[13px] leading-relaxed whitespace-pre-line text-muted">{detail.description}</p>
@@ -200,13 +242,27 @@ export function EventDialog({ eventId, writes, onClose, onChanged, notify }: Pro
         {error && <p className="mb-3 text-[13px] text-red">{error}</p>}
         {pending ? (
           <div className="space-y-3">
-            <p className="text-[13px] text-fg">
-              {pending.kind === "register" ? "Tout est vérifié. Confirmer l'inscription ?" : "Confirmer la désinscription ?"}
-            </p>
+            {pending.overlaps ? (
+              <div className="text-[13px]">
+                <p className="text-yellow">Chevauche {pending.overlaps.length > 1 ? "des activités" : "une activité"} où tu es inscrit :</p>
+                <ul className="mt-1 space-y-0.5 text-muted">
+                  {pending.overlaps.map((c) => (
+                    <li key={c.id}>
+                      {hm(c.start)} · {c.title}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-fg">Le reste est vérifié. T'inscrire quand même ?</p>
+              </div>
+            ) : (
+              <p className="text-[13px] text-fg">
+                {pending.kind === "register" ? "Tout est vérifié. Confirmer l'inscription ?" : "Confirmer la désinscription ?"}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <Button onClick={() => setPending(null)}>Annuler</Button>
               <Button variant={pending.kind === "register" ? "primary" : "danger"} disabled={busy} onClick={confirm}>
-                {pending.kind === "register" ? "S'inscrire" : "Se désinscrire"}
+                {pending.kind === "register" ? (pending.overlaps ? "S'inscrire quand même" : "S'inscrire") : "Se désinscrire"}
               </Button>
             </div>
           </div>

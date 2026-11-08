@@ -1,7 +1,8 @@
 import { useState, type KeyboardEvent } from "react";
 import { api } from "../lib/api";
+import { sameName } from "../lib/followed";
 import type { Settings } from "../lib/types";
-import { Button, FieldRow, PageHeader, Section, Switch } from "../components/ui";
+import { Avatar, Button, FieldRow, PageHeader, Section, Switch } from "../components/ui";
 
 type Props = {
   settings: Settings;
@@ -11,23 +12,24 @@ type Props = {
 
 const LISTS = [
   { key: "always", title: "Toujours proposer", hint: "Les activités dont le titre contient un de ces mots passent en tête.", placeholder: "Mot-clé, puis Entrée" },
-  { key: "people", title: "Personnes à suivre", hint: "Les activités où apparaît le nom complet de ces personnes sont proposées. Insensible à la casse et aux accents.", placeholder: "Nom complet, puis Entrée" },
+  { key: "people", title: "Personnes à suivre", hint: "Les activités ouvertes où ces personnes sont inscrites te sont proposées et ressortent dans Semaine. Écris le prénom et le nom comme sur l'intranet, majuscules et accents sans importance.", placeholder: "Nom complet, puis Entrée" },
   { key: "never", title: "Ne jamais proposer", hint: "Ces activités sont masquées dans Semaine quand « Masquer ce que mes règles excluent » est coché, et jamais proposées.", placeholder: "Mot-clé, puis Entrée" },
 ] as const;
 
 type ListKey = (typeof LISTS)[number]["key"];
 
-function Chips({ words, tone, onRemove }: { words: string[]; tone: "accent" | "red"; onRemove: (w: string) => void }) {
+function Chips({ words, tone, onRemove, avatars }: { words: string[]; tone: "accent" | "red"; onRemove: (w: string) => void; avatars?: boolean }) {
   if (words.length === 0) return <p className="text-[13px] text-faint">Aucun pour l'instant.</p>;
   return (
     <div className="flex flex-wrap gap-2">
       {words.map((w) => (
         <span
           key={w}
-          className={`inline-flex h-7 items-center gap-1.5 rounded-md border pr-1 pl-2.5 text-[13px] ${
+          className={`inline-flex h-7 items-center gap-1.5 rounded-md border pr-1 text-[13px] ${avatars ? "pl-1" : "pl-2.5"} ${
             tone === "accent" ? "border-accent/40 bg-accent/10 text-fg" : "border-red/40 bg-red/10 text-fg"
           }`}
         >
+          {avatars && <Avatar name={w} size={20} ring={false} />}
           {w}
           <button type="button" onClick={() => onRemove(w)} className="grid size-5 place-items-center rounded text-faint hover:bg-line hover:text-fg" aria-label={`Retirer ${w}`}>
             ✕
@@ -72,8 +74,11 @@ export function Rules({ settings, notify, onSaved }: Props) {
 
   const add = (key: ListKey) => (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
-    const word = (input[key] ?? "").trim().toLowerCase();
-    if (word && !draft[key].includes(word)) patch({ [key]: [...draft[key], word] } as Partial<Settings>);
+    const raw = (input[key] ?? "").trim().replace(/\s+/g, " ");
+    // Names keep their spelling ("Sovann DUFRESNE"); keywords are stored in lower case.
+    const word = key === "people" ? raw : raw.toLowerCase();
+    const exists = draft[key].some((w) => (key === "people" ? sameName(w, word) : w === word));
+    if (word && !exists) patch({ [key]: [...draft[key], word] } as Partial<Settings>);
     setInput((i) => ({ ...i, [key]: "" }));
   };
 
@@ -102,6 +107,7 @@ export function Rules({ settings, notify, onSaved }: Props) {
             <Chips
               words={draft[list.key]}
               tone={list.key === "never" ? "red" : "accent"}
+              avatars={list.key === "people"}
               onRemove={(w) => remove(list.key, w)}
             />
             <input

@@ -55,6 +55,8 @@ export interface SlotView {
   end: string;
   taken: boolean;
   mine: boolean;
+  /** Free but not open yet: slots fill in order and an earlier block still has room. */
+  locked: boolean;
 }
 
 export interface EventDetail {
@@ -123,4 +125,14 @@ export interface Profile {
   cursus: string;
   semester: number;
   cursusSchoolYear: number;
+}
+
+/** Someone registered to an event (shown in the app only, never sent to the agent). */
+export interface Person {
+  firstname: string;
+  lastname: string;
+  login: string;
+  slot: string | null;
+  me: boolean;
+  followed: boolean;
 }

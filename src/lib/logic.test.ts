@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { frenchError } from "./errors";
+import { colorFor, firstName, initials, sameName, withPeople } from "./followed";
 import { addDays, isoWeek, minutesOf, rangeLabel, upcomingMonday, ymd } from "./format";
 import { layoutDay } from "./layout";
 import { fold, matchesAll } from "./text";
 import type { EventView, WeekItem } from "./types";
-import { diffPlanning } from "./watcher";
+import { diffPlanning, dueReminders, target } from "./watcher";
 
 const item = (id: number, start: string, end: string): WeekItem => ({
   event: {
@@ -98,6 +99,17 @@ describe("frenchError", () => {
     );
   });
 
+  it("explains slots that fill in order, from the dry run or from the API", () => {
+    expect(frenchError("Slots fill in order: pick a slot of the current block (2026-11-13T10:00+01:00).")).toBe(
+      "Les créneaux se remplissent dans l'ordre : choisis-en un de 10:00, les suivants ouvriront ensuite.",
+    );
+    expect(
+      frenchError(
+        'HTTP 409: {"message":"You must fill the current slot block before registering for a later one","error":"Conflict","statusCode":409}',
+      ),
+    ).toBe("Les créneaux se remplissent dans l'ordre : choisis-en un du premier horaire encore libre.");
+  });
+
   it("explains network and session problems", () => {
     expect(frenchError(new Error("error sending request for url"))).toMatch(/connexion/);
     expect(frenchError("HTTP 401: Unauthorized")).toMatch(/epiplan login/);
@@ -105,5 +117,76 @@ describe("frenchError", () => {
 
   it("keeps unknown messages as they are", () => {
     expect(frenchError("Cette activité n'est pas dans ton planning.")).toBe("Cette activité n'est pas dans ton planning.");
+  });
+});
+
+describe("followed people", () => {
+  it("builds initials and short names", () => {
+    expect(initials("Efe Can Basaran")).toBe("EB");
+    expect(initials("Sovann DUFRESNE")).toBe("SD");
+    expect(initials("Cher")).toBe("C");
+    expect(firstName("Anastasija POTAPOVA")).toBe("Anastasija");
+  });
+
+  it("writes who is there in French", () => {
+    expect(withPeople(["Efe Can Basaran"])).toBe("avec Efe");
+    expect(withPeople(["Efe Can Basaran", "Matteo Correges"])).toBe("avec Efe et Matteo");
+    expect(withPeople(["A B", "C D", "E F", "G H", "I J"])).toBe("avec A, C et 3 autres");
+  });
+});
+
+describe("people colours and names", () => {
+  it("recognises a name whatever the order, case or accents", () => {
+    expect(sameName("Sovann DUFRESNE", "dufresne sovann")).toBe(true);
+    expect(sameName("Anastasija POTAPOVA", "Anastásija Potapova")).toBe(true);
+    expect(sameName("Sovann Dufresne", "Sovann Martin")).toBe(false);
+    expect(sameName("", "")).toBe(false);
+  });
+
+  it("gives the first eight followed people eight different colours, stable across spellings", () => {
+    const followed = ["A a", "B b", "C c", "D d", "E e", "F f", "G g", "H h"];
+    expect(new Set(followed.map((n) => colorFor(n, followed))).size).toBe(8);
+    expect(colorFor("Bb B".replace("Bb", "b"), followed)).toBe(colorFor("B b", followed));
+  });
+});
+
+describe("reminders", () => {
+  // 12:00–16:00 activity, my slot 15:12–15:30.
+  const ev = { ...item(7, "12:00", "16:00").event, usesSlots: true, slotsCount: 2 };
+  const slots = [
+    { id: 1, start: "2026-11-02T14:50+01:00", end: "2026-11-02T15:10+01:00", taken: true, mine: false, locked: false },
+    { id: 2, start: "2026-11-02T15:12+01:00", end: "2026-11-02T15:30+01:00", taken: true, mine: true, locked: false },
+  ];
+  const at = (h: string) => Date.parse(`2026-11-02T${h}+01:00`);
+
+  it("uses my slot, not the activity", () => {
+    expect(target(ev, slots)).toMatchObject({ start: slots[1].start, end: slots[1].end, slot: true });
+  });
+
+  it("skips a slot activity whose slots are not loaded", () => {
+    expect(target(ev, undefined)).toBeNull();
+  });
+
+  it("warns at 15:07 for a 15:12 slot, not at 11:55", () => {
+    const t = [target(ev, slots)!];
+    expect(dueReminders(t, [0, 5], at("11:55:00"), [])).toEqual([]);
+    expect(dueReminders(t, [0, 5], at("15:06:00"), [])).toEqual([]);
+    const due = dueReminders(t, [0, 5], at("15:07:00"), []);
+    expect(due).toHaveLength(1);
+    expect(due[0]).toMatchObject({ minutes: 5, leave: true });
+    expect(dueReminders(t, [0, 5], at("15:08:00"), due[0].keys)).toEqual([]);
+  });
+
+  it("sends one notification when both reminders are due at once", () => {
+    const t = [target(ev, slots)!];
+    const early = dueReminders(t, [30, 5], at("14:45:00"), []);
+    expect(early[0]).toMatchObject({ leave: false, minutes: 27 });
+    const late = dueReminders(t, [30, 5], at("15:09:00"), early[0].keys);
+    expect(late).toHaveLength(1);
+    expect(late[0].leave).toBe(true);
+    // Opened at 15:10 with nothing sent: one "leave" notification marks both done.
+    const both = dueReminders(t, [30, 5], at("15:10:00"), []);
+    expect(both).toHaveLength(1);
+    expect(both[0].keys).toHaveLength(2);
   });
 });

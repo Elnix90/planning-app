@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { prefetch, useCached } from "../lib/cache";
 import { EXAM_COLOR, moduleColor, tint } from "../lib/colors";
 import {
   addDays,
@@ -15,13 +16,24 @@ import {
   WEEKDAYS_SHORT,
   ymd,
 } from "../lib/format";
+import { sameName, useFollowed, type FollowedMap } from "../lib/followed";
 import { layoutDay, type Placed } from "../lib/layout";
 import { usePrefs } from "../lib/prefs";
 import { useNow } from "../lib/now";
 import { matchesAll } from "../lib/text";
 import type { EventView, ModuleRef, Settings, WeekItem } from "../lib/types";
 import { statusOf } from "../components/EventDialog";
-import { Button, Empty, ModuleTag, Pill, Segmented, Switch } from "../components/ui";
+import { Avatar, Button, Empty, Faces, ModuleTag, PeopleLine, Pill, Segmented, StaleNotice, Switch } from "../components/ui";
+
+/** One period of the planning, as stored in the page cache. */
+function weekQuery(start: Date, span: number) {
+  const from = ymd(start);
+  const to = ymd(addDays(start, span));
+  return { key: `week:${from}:${to}`, load: () => api.week(from, to) };
+}
+
+/** Longer periods are not preloaded: 3 months is several API windows. */
+const PREFETCH_MAX_SPAN = 30;
 
 const SPANS = [
   { value: 7, label: "Semaine" },
@@ -44,8 +56,8 @@ const MOMENTS = [
   { key: "evening", label: "Soir", test: (m: number) => m >= 18 * 60 },
 ] as const;
 
-type Advanced = { modules: string[]; moments: string[]; examsOnly: boolean; freeSeats: boolean; hideExcluded: boolean };
-const NO_FILTERS: Advanced = { modules: [], moments: [], examsOnly: false, freeSeats: false, hideExcluded: true };
+type Advanced = { modules: string[]; moments: string[]; examsOnly: boolean; freeSeats: boolean; withFollowed: boolean; hideExcluded: boolean };
+const NO_FILTERS: Advanced = { modules: [], moments: [], examsOnly: false, freeSeats: false, withFollowed: false, hideExcluded: true };
 
 type Props = {
   settings: Settings;
@@ -55,6 +67,9 @@ type Props = {
   span: number;
   onSpan: (days: number) => void;
   onOpen: (id: number) => void;
+  /** Show only the activities shared with this followed person (set from the sidebar or a panel). */
+  focusPerson: string | null;
+  onFocusPerson: (name: string | null) => void;
 };
 
 const HOUR_PX = 52;
@@ -76,9 +91,23 @@ function useMedia(query: string) {
 
 const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
-export function Week({ settings, version, start, onStart, span, onSpan, onOpen }: Props) {
-  const [items, setItems] = useState<WeekItem[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function Week({ settings, version, start, onStart, span, onSpan, onOpen, focusPerson, onFocusPerson }: Props) {
+  // Weeks already seen come back without any call until the next refresh (lib/cache.ts).
+  const current = weekQuery(start, span);
+  const { data: items, error, loading, savedAt } = useCached<WeekItem[]>(current.key, version, current.load);
+
+  // Once this period is up to date, load the one before and the one after in the background,
+  // so ← / → are instant too. Short delay: a click right after the page shows goes first.
+  useEffect(() => {
+    if (loading || error || span > PREFETCH_MAX_SPAN) return;
+    const id = window.setTimeout(() => {
+      for (const step of [span, -span]) {
+        const q = weekQuery(addDays(start, step), span);
+        prefetch(q.key, version, q.load);
+      }
+    }, 500);
+    return () => window.clearTimeout(id);
+  }, [start, span, version, loading, error]);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<Status>("all");
   const [adv, setAdv] = useState<Advanced>(NO_FILTERS);
@@ -86,15 +115,6 @@ export function Week({ settings, version, start, onStart, span, onSpan, onOpen }
   const search = useRef<HTMLInputElement>(null);
   const phone = useMedia("(max-width: 767px)");
   const grid = span === 7 && !phone;
-
-  useEffect(() => {
-    setItems(null);
-    setError(null);
-    api
-      .week(ymd(start), ymd(addDays(start, span)))
-      .then(setItems)
-      .catch((e) => setError(String(e)));
-  }, [start, span, version, settings]);
 
   // ← / → change period, T today, / search, F filters (ignored while typing or with a panel open).
   useEffect(() => {
@@ -115,6 +135,7 @@ export function Week({ settings, version, start, onStart, span, onSpan, onOpen }
   }, [start, span, onStart]);
 
   const mine = useMemo(() => (items ?? []).filter((i) => i.event.registered).map((i) => i.event), [items]);
+  const people = useFollowed((items ?? []).map((i) => i.event.id), version);
 
   const modules = useMemo(
     () =>
@@ -136,14 +157,17 @@ export function Week({ settings, version, start, onStart, span, onSpan, onOpen }
       if (adv.moments.length && !MOMENTS.some((m) => adv.moments.includes(m.key) && m.test(minutesOf(ev.start)))) return false;
       if (adv.examsOnly && !ev.isExam) return false;
       if (adv.freeSeats && (ev.seats.full || !ev.registrationOpen)) return false;
+      if (adv.withFollowed && !people[ev.id]) return false;
+      if (focusPerson && !people[ev.id]?.some((n) => sameName(n, focusPerson))) return false;
       return true;
     });
-  }, [items, query, status, adv]);
+  }, [items, query, status, adv, people, focusPerson]);
 
   const activeFilters =
-    adv.modules.length + adv.moments.length + Number(adv.examsOnly) + Number(adv.freeSeats) + Number(!adv.hideExcluded);
+    adv.modules.length + adv.moments.length + Number(adv.examsOnly) + Number(adv.freeSeats) + Number(adv.withFollowed) + Number(!adv.hideExcluded);
   const conflicts = (ev: EventView) => !ev.registered && mine.some((m) => overlaps(m, ev));
   const proposals = visible.filter((i) => !i.event.registered && i.rule.recommended).length;
+  const withFollowedCount = visible.filter((i) => people[i.event.id]).length;
 
   return (
     <div className="flex h-full flex-col">
@@ -153,8 +177,24 @@ export function Week({ settings, version, start, onStart, span, onSpan, onOpen }
           <p className="mt-0.5 text-[13px] text-muted">
             {span === 7 ? `Semaine ${isoWeek(start)}, ` : ""}
             {rangeLabel(start, span)}
-            {items && `. ${mine.length} inscrite${mine.length > 1 ? "s" : ""}, ${proposals} proposée${proposals > 1 ? "s" : ""}.`}
+            {items && `. ${mine.length} inscrite${mine.length > 1 ? "s" : ""}, ${proposals} proposée${proposals > 1 ? "s" : ""}`}
+            {items && withFollowedCount > 0 && `, ${withFollowedCount} avec des personnes que tu suis`}
+            {items && "."}
           </p>
+          {focusPerson && (
+            <p className="mt-2 inline-flex items-center gap-2 rounded-full border border-line-strong bg-card py-0.5 pr-1 pl-0.5 text-[13px] text-fg">
+              <Avatar name={focusPerson} size={22} ring={false} />
+              Avec {focusPerson}
+              <button
+                type="button"
+                onClick={() => onFocusPerson(null)}
+                aria-label={`Ne plus filtrer sur ${focusPerson}`}
+                className="grid size-5 place-items-center rounded-full text-faint hover:bg-line hover:text-fg"
+              >
+                ✕
+              </button>
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Segmented label="Période" value={span} options={SPANS} onChange={onSpan} />
@@ -245,6 +285,7 @@ export function Week({ settings, version, start, onStart, span, onSpan, onOpen }
               </fieldset>
               {(
                 [
+                  ["withFollowed", "Avec des personnes que je suis"],
                   ["examsOnly", "Examens seulement"],
                   ["freeSeats", "Places disponibles"],
                   ["hideExcluded", "Masquer ce que mes règles excluent"],
@@ -266,17 +307,22 @@ export function Week({ settings, version, start, onStart, span, onSpan, onOpen }
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {error && <Empty title="Le planning n'a pas pu être chargé" text={`${error} Réessaie avec Ctrl+R.`} />}
+        {items && error && (
+          <div className="px-4 sm:px-5 lg:px-8">
+            <StaleNotice error={error} savedAt={savedAt} />
+          </div>
+        )}
+        {error && !items && <Empty title="Le planning n'a pas pu être chargé" text={`${error} Réessaie avec Ctrl+R.`} />}
         {!error && !items && <Empty title="Chargement du planning…" />}
         {items &&
           (grid ? (
-            <WeekGrid start={start} items={visible} settings={settings} conflicts={conflicts} onOpen={onOpen} />
+            <WeekGrid start={start} items={visible} settings={settings} people={people} conflicts={conflicts} onOpen={onOpen} />
           ) : (
-            <Agenda items={visible} conflicts={conflicts} onOpen={onOpen} />
+            <Agenda items={visible} people={people} conflicts={conflicts} onOpen={onOpen} />
           ))}
       </div>
 
-      {items && <Legend items={visible} />}
+      {items && <Legend items={visible} anyFollowed={withFollowedCount > 0} />}
     </div>
   );
 }
@@ -287,12 +333,14 @@ function WeekGrid({
   start,
   items,
   settings,
+  people,
   conflicts,
   onOpen,
 }: {
   start: Date;
   items: WeekItem[];
   settings: Settings;
+  people: FollowedMap;
   conflicts: (ev: EventView) => boolean;
   onOpen: (id: number) => void;
 }) {
@@ -357,6 +405,7 @@ function WeekGrid({
                 <GridEvent
                   key={p.event.id}
                   item={p}
+                  names={people[p.event.id] ?? []}
                   conflict={conflicts(p.event)}
                   style={{
                     top: top(minutesOf(p.event.start)) + 1,
@@ -377,11 +426,13 @@ function WeekGrid({
 
 function GridEvent({
   item,
+  names,
   conflict,
   style,
   onOpen,
 }: {
   item: Placed;
+  names: string[];
   conflict: boolean;
   style: React.CSSProperties;
   onOpen: (id: number) => void;
@@ -396,10 +447,10 @@ function GridEvent({
     <button
       type="button"
       onClick={() => onOpen(ev.id)}
-      title={`${ev.title}\n${hm(ev.start)}–${hm(ev.end)}, ${ev.module.code}`}
+      title={`${ev.title}\n${hm(ev.start)}–${hm(ev.end)}, ${ev.module.code}${names.length ? `\nAvec ${names.join(", ")}` : ""}`}
       className={`absolute z-[2] overflow-hidden rounded-[5px] px-1.5 text-left transition-[filter] hover:brightness-125 ${
         proposal ? "ev-proposal" : ""
-      } ${inactive ? "opacity-55" : ""}`}
+      } ${inactive && !names.length ? "opacity-55" : ""} ${names.length ? "ring-1 ring-accent" : ""}`}
       style={{
         ...style,
         ["--ev-color" as string]: color,
@@ -417,6 +468,14 @@ function GridEvent({
           {conflict && <span className="text-yellow"> chevauchement</span>}
         </p>
       )}
+      {names.length > 0 &&
+        ((style.height as number) >= 60 ? (
+          <PeopleLine names={names} max={3} size={16} className="absolute right-1.5 bottom-1 left-1.5 text-[11px] font-medium text-fg" />
+        ) : (
+          <span className={`absolute right-1 ${short ? "top-1/2 -translate-y-1/2" : "bottom-1"}`}>
+            <Faces names={names} max={short ? 1 : 3} size={16} />
+          </span>
+        ))}
     </button>
   );
 }
@@ -425,10 +484,12 @@ function GridEvent({
 
 function Agenda({
   items,
+  people,
   conflicts,
   onOpen,
 }: {
   items: WeekItem[];
+  people: FollowedMap;
   conflicts: (ev: EventView) => boolean;
   onOpen: (id: number) => void;
 }) {
@@ -473,6 +534,7 @@ function Agenda({
                           <ModuleTag code={ev.module.code} />
                           {rule.recommended && !ev.registered && <span className="text-xs text-accent">proposée</span>}
                           {conflicts(ev) && <span className="text-xs text-yellow">chevauche une inscription</span>}
+                          {people[ev.id] && <PeopleLine names={people[ev.id]} size={16} className="text-xs font-medium text-fg" />}
                         </span>
                       </span>
                       <Pill tone={status.tone}>{status.label}</Pill>
@@ -489,7 +551,7 @@ function Agenda({
 
 /* ───────────────────────── Legend ───────────────────────── */
 
-function Legend({ items }: { items: WeekItem[] }) {
+function Legend({ items, anyFollowed }: { items: WeekItem[]; anyFollowed: boolean }) {
   const families = [...new Map(items.map((i) => [i.event.module.code, i.event.module])).values()].sort((a, b) =>
     a.code.localeCompare(b.code),
   );
@@ -502,6 +564,11 @@ function Legend({ items }: { items: WeekItem[] }) {
       <span className="flex items-center gap-1.5">
         <span className="h-3 w-4 rounded-[3px] border border-dashed border-blue" /> proposée
       </span>
+      {anyFollowed && (
+        <span className="flex items-center gap-1.5">
+          <span className="h-3 w-4 rounded-[3px] ring-1 ring-accent" /> avec des personnes que tu suis
+        </span>
+      )}
       <span className="h-3 w-px bg-line-strong max-lg:hidden" />
       {families.map((m) => (
         <span key={m.code} className="flex items-center gap-1.5 max-lg:hidden" title={m.code}>

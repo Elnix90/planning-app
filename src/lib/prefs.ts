@@ -14,6 +14,7 @@ export interface Prefs {
   notifyChanges: boolean;
   notifyProposals: boolean;
   reminderMinutes: number; // 0 = no reminder
+  leaveReminder: boolean; // 5 min before my slot / the activity
   hourStart: number;
   hourEnd: number;
 }
@@ -28,6 +29,7 @@ export const DEFAULT_PREFS: Prefs = {
   notifyChanges: true,
   notifyProposals: true,
   reminderMinutes: 30,
+  leaveReminder: true,
   hourStart: 8,
   hourEnd: 19,
 };
