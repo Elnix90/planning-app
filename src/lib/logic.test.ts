@@ -3,6 +3,9 @@ import { frenchError } from "./errors";
 import { colorFor, firstName, initials, sameName, withPeople } from "./followed";
 import { addDays, isoWeek, minutesOf, rangeLabel, upcomingMonday, ymd } from "./format";
 import { layoutDay } from "./layout";
+import { periodOf } from "./period";
+import { knownTheme, THEMES } from "./prefs";
+import { parsePromotion, promotionLabel } from "./promotions";
 import { fold, matchesAll } from "./text";
 import type { EventView, WeekItem } from "./types";
 import { diffPlanning, dueReminders, target } from "./watcher";
@@ -188,5 +191,62 @@ describe("reminders", () => {
     const both = dueReminders(t, [30, 5], at("15:10:00"), []);
     expect(both).toHaveLength(1);
     expect(both[0].keys).toHaveLength(2);
+  });
+});
+
+describe("periods", () => {
+  const monday = (y: number, m: number, d: number) => new Date(y, m - 1, d);
+
+  it("shows the week from its Monday", () => {
+    const p = periodOf(monday(2026, 11, 16), 7, false);
+    expect([ymd(p.from), p.days, p.view]).toEqual(["2026-11-16", 7, "week"]);
+    expect(ymd(p.step(1))).toBe("2026-11-23");
+  });
+
+  it("loads the whole grid of the month, including the days of the months around it", () => {
+    // Week of Mon 26 Oct 2026 holds Sun 1 Nov: that is November.
+    const p = periodOf(monday(2026, 10, 26), 30, false);
+    expect([p.label, ymd(p.from), p.days, p.view]).toEqual(["Novembre 2026", "2026-10-26", 42, "month"]);
+    expect(ymd(addDays(p.from, p.days))).toBe("2026-12-07"); // past Mon 30 Nov – Sun 6 Dec
+  });
+
+  it("moves month by month, even when the 1st is a Sunday", () => {
+    const nov = periodOf(monday(2026, 11, 16), 30, false);
+    expect(periodOf(nov.step(1), 30, false).label).toBe("Décembre 2026");
+    expect(periodOf(nov.step(-1), 30, false).label).toBe("Octobre 2026");
+    expect(periodOf(periodOf(nov.step(-1), 30, false).step(-1), 30, false).label).toBe("Septembre 2026");
+  });
+
+  it("uses the list on a phone and for the other lengths", () => {
+    expect(periodOf(monday(2026, 11, 16), 7, true).view).toBe("list");
+    expect(periodOf(monday(2026, 11, 16), 14, false).view).toBe("list");
+    expect(periodOf(monday(2026, 11, 16), 30, true).view).toBe("list");
+  });
+});
+
+describe("themes", () => {
+  it("falls back to Tokyo Night for a saved theme that no longer exists", () => {
+    expect(knownTheme("kanagawa")).toBe("kanagawa");
+    for (const gone of ["clair", "latte", "day", "system", undefined, 42]) expect(knownTheme(gone)).toBe("night");
+  });
+
+  it("offers dark themes only", () => {
+    expect(THEMES.length).toBe(13);
+    expect(new Set(THEMES.map((t) => t.id)).size).toBe(THEMES.length);
+  });
+});
+
+describe("promotions", () => {
+  it("reads a year of my cursus or a full cursus:year pair", () => {
+    expect(parsePromotion("2029", "PGE")).toBe("PGE:2029");
+    expect(parsePromotion(" MSC:2027 ", "PGE")).toBe("MSC:2027");
+    expect(parsePromotion("2029", null)).toBeNull(); // my cursus not known yet
+    expect(parsePromotion("29", "PGE")).toBeNull();
+    expect(parsePromotion("PGE:2029&student=x", "PGE")).toBeNull();
+  });
+
+  it("names them shortly", () => {
+    expect(promotionLabel("PGE:2029", "PGE")).toBe("Promotion 2029");
+    expect(promotionLabel("MSC:2027", "PGE")).toBe("MSC 2027");
   });
 });

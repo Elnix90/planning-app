@@ -102,11 +102,7 @@ export function Settings({ writes, toast }: Props) {
                                         {t.label}
                                     </span>
                                     <span className="block text-[11px] text-faint">
-                                        {t.dark === null
-                                            ? "Suit le mode du système"
-                                            : t.dark
-                                              ? "Sombre"
-                                              : "Clair"}
+                                        {t.hint}
                                     </span>
                                 </span>
                             </button>

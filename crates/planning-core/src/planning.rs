@@ -372,6 +372,42 @@ pub fn list_events(c: &Client, start: NaiveDate, end: NaiveDate) -> Result<Vec<E
     raw.iter().map(|ev| slim(ev, &mine, now)).collect()
 }
 
+/// Activities of the modules followed by a promotion ("cursusCode:promotion", e.g. the year
+/// above), from the `promotions` filter of `/events`. Their attendee lists answer 403 outside my
+/// own cursus and semester: this shows what the promotion has, not who goes. `registered` still
+/// means *me*.
+pub fn list_promotion_events(c: &Client, start: NaiveDate, end: NaiveDate, promotion: &str) -> Result<Vec<EventView>, String> {
+    let (from, to) = (paris_midnight(start), paris_midnight(end));
+    let fetch = || -> Result<Vec<Value>, String> {
+        let mut seen: HashSet<i64> = HashSet::new();
+        let mut out = vec![];
+        let mut cur = from;
+        while cur < to {
+            let next = std::cmp::min(cur + Duration::days(WINDOW_DAYS), to);
+            let items = c
+                .get_cached(
+                    "/events",
+                    &[("startDate", api_time(cur)), ("endDate", api_time(next)), ("promotions", promotion.to_string())],
+                )
+                .map_err(|e| e.to_string())?;
+            for ev in array(items) {
+                let id = ev["id"].as_i64().unwrap_or_default();
+                let calendar = ev["isCalendarEvent"].as_bool().unwrap_or(false);
+                if !calendar && !ev["activityInstanceId"].is_null() && seen.insert(id) {
+                    out.push(ev);
+                }
+            }
+            cur = next;
+        }
+        Ok(out)
+    };
+    let (mine, raw) = both(|| my_event_ids(c, from, to, true), fetch);
+    let (mine, mut raw) = (mine?, raw?);
+    let now = Utc::now();
+    raw.sort_by_key(|ev| ev["startDate"].as_str().unwrap_or_default().to_string());
+    raw.iter().map(|ev| slim(ev, &mine, now)).collect()
+}
+
 pub fn modules(c: &Client) -> Result<Vec<ModuleView>, String> {
     let now = Utc::now();
     raw_modules(c)?

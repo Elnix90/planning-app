@@ -493,3 +493,32 @@ fn event_detail_marks_the_slots_not_open_yet() {
     assert_eq!(open, [8, 9]);
     assert!(detail.slots.iter().filter(|s| s.taken).all(|s| !s.locked), "a taken slot is taken, not locked");
 }
+
+/// The promotion filter replaces cursus and semester in the request, and my registrations still
+/// come from my own planning.
+#[test]
+fn promotion_planning_asks_for_that_promotion_only() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    let c = Client::fake(Box::new(move |_method, path, query, _body, _token| {
+        let q: Vec<String> = query.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        log.lock().unwrap().push(format!("{path}?{}", q.join("&")));
+        Ok(match path {
+            "/auth/verify" => json!({ "login": "me", "cursus": "PGE", "semester": 1 }),
+            "/events" if q.iter().any(|x| x == "registered=me") => json!([{ "id": 2 }]),
+            "/events" => json!([
+                event(1, "Bootstrap", "2026-11-16T09:00:00+01:00".into(), "2026-11-16T12:00:00+01:00".into()),
+                event(2, "Kick-off", "2026-11-17T09:00:00+01:00".into(), "2026-11-17T10:00:00+01:00".into()),
+            ]),
+            _ => Value::Null,
+        })
+    }));
+    let start = chrono::NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+    let events = list_promotion_events(&c, start, start + Duration::days(7), "PGE:2029").unwrap();
+    assert_eq!(events.iter().map(|e| (e.id, e.registered)).collect::<Vec<_>>(), vec![(1, false), (2, true)]);
+    let calls = seen.lock().unwrap();
+    let promo: Vec<_> = calls.iter().filter(|c| c.contains("promotions=")).collect();
+    assert_eq!(promo.len(), 1);
+    assert!(promo[0].contains("promotions=PGE:2029"));
+    assert!(!promo[0].contains("cursus=") && !promo[0].contains("semester="), "{}", promo[0]);
+}

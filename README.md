@@ -9,10 +9,12 @@ Linux, Windows et macOS.
 ## Fonctions
 
 - **Propositions** : activités ouvertes qui correspondent à tes règles sur 4 semaines. « S'inscrire » vérifie puis inscrit.
-- **Semaine** : grille horaire (inscrites en plein, proposées en pointillés, une couleur par famille de module), liste pour 2 semaines à 3 mois, filtres par module, moment, examens, places.
+- **Semaine** : grille horaire et vue mois ([SVAR React Calendar](https://svar.dev/react/calendar/)), inscrites en plein, proposées en pointillés, une couleur par famille de module, ligne « maintenant ». Liste pour 2 semaines, 3 mois et sur téléphone. Filtres par module, moment, examens, places.
+- **Emplois du temps des personnes suivies** : à cocher dans Règles, puis « Planning de … » dans Semaine. Reconstitué à partir des listes d'inscrits de ton cursus et semestre (l'intranet refuse le reste).
+- **Promotions suivies** : à ajouter dans Règles, puis « Promotion 2029 » dans Semaine pour voir toutes leurs activités.
 - **Modules** : ceux qui ferment bientôt en premier.
 - **Règles** : mots-clés, personnes suivies, exclusions, horaires. Enregistrées dans `rules.md`, lu aussi par l'agent `/planning`.
-- **Paramètres** : 6 thèmes clairs et sombres (ou celui du système), transparence (Linux), notifications, rappels, actualisation.
+- **Paramètres** : 13 thèmes sombres (Tokyo Night par défaut, Catppuccin Mocha et Macchiato, Nord, Gruvbox, Dracula, Rosé Pine, GitHub Dark, One Dark, Solarized Dark, Everforest, Kanagawa, Monokai Pro) (ou celui du système), transparence (Linux), notifications, rappels, actualisation.
 - **Notifications** : planning modifié (ajout, retrait, horaire), nouvelles propositions, rappel avant chaque activité.
 - **Recherche** : `Ctrl K` partout, sans tenir compte des accents. `?` affiche tous les raccourcis.
 - Responsive : ordinateur, tablette, téléphone.
@@ -49,3 +51,7 @@ La remise en chargement dans un effet et la dépendance `version` (déclencheur 
 `~/.config/epiplan/` : `planning_app.json` et `rules.md` (règles), `refused.json` (activités ignorées),
 `tokens.json` et `session.json` (connexion), `audit.jsonl` (journal). Les préférences d'affichage
 sont dans le stockage local de la fenêtre. Connexion : `epiplan login`.
+
+## Licences tierces
+
+- [SVAR React Calendar](https://github.com/svar-widgets/react-calendar) et ses paquets `@svar-ui/*` : licence MIT, Copyright (c) 2025 XB Software Sp. z o.o. Texte complet dans `node_modules/@svar-ui/react-calendar/license.txt`. Seule l'édition open source est utilisée (pas de clé PRO).

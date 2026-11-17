@@ -88,6 +88,7 @@ describe("planning kept on disk", () => {
   it("never writes other students' names to disk", async () => {
     await cached("attendees:42", 0, async () => [{ firstname: "Efe" }]);
     await cached("event:42", 0, async () => ({ id: 42 }));
+    await cached("person:Sovann Dufresne:2026-11-16:2026-11-23", 0, async () => [{ title: "Bootstrap" }]);
     await cached("advice:2026-11-03", 0, async () => ({ picks: [] }));
     saveNow();
     const saved = disk["planning.cache.v1"];
@@ -95,6 +96,7 @@ describe("planning kept on disk", () => {
     expect(saved).not.toContain("attendees");
     expect(saved).not.toContain("Efe");
     expect(saved).not.toContain("event:42");
+    expect(saved).not.toContain("Sovann"); // a followed person's schedule stays in memory
   });
 
   it("works without storage", async () => {

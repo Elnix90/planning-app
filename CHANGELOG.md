@@ -1,5 +1,15 @@
 # Journal des versions
 
+## Prochaine version
+
+- Nouvelle apparence « calendrier pro » : la grille Semaine et une vraie vue Mois sont dessinées par SVAR React Calendar (MIT). Blocs arrondis teintés de la couleur du module avec une barre à gauche, propositions en pointillés, ligne « maintenant » rouge, colonne du jour teintée.
+- Vue Mois : le mois entier (6 semaines) d'un coup, l'heure de début devant chaque activité, un clic sur un numéro de jour ouvre sa semaine. `←` / `→` passent de mois en mois.
+- Thèmes sombres uniquement : 13 au choix, avec une courte description chacun. Nouveaux : Catppuccin Macchiato, Gruvbox, Dracula, Rosé Pine, GitHub Dark, One Dark, Solarized Dark, Everforest, Kanagawa, Monokai Pro. Les couleurs officielles trop sombres pour être lues sont légèrement éclaircies.
+- Les thèmes clairs (Tokyo Night Day, Catppuccin Latte) et le mode « Système » sont retirés : un thème enregistré qui n'existe plus revient à Tokyo Night.
+- Emploi du temps des personnes suivies : dans Règles, « Emplois du temps visibles » permet de cocher qui ; dans Semaine, « Planning de … » affiche ses activités (semaine, 2 semaines ou mois), avec « avec toi » sur celles que vous partagez. L'intranet refuse le planning d'un autre étudiant et les inscrits des autres cursus (403) : il est reconstitué à partir des listes d'inscrits de ton cursus et semestre. Comme les listes d'inscrits, il reste dans l'app : jamais enregistré, ni écrit dans rules.md, ni envoyé à l'agent.
+- Promotions suivies : dans Règles, ajoute une promotion (« 2029 », ou « MSC:2027 » pour un autre cursus) ; dans Semaine, « Promotion 2029 » affiche toutes les activités des modules de cette promotion (filtre `promotions` de l'intranet), avec « avec toi » sur celles que tu partages. Qui y est inscrit n'est pas lisible hors de ton cursus (403).
+- Test de contraste : tous les thèmes sont vérifiés automatiquement (texte à 4,5:1 minimum sur chaque fond).
+
 ## 0.2.3 — 2026-11-01
 
 - Chaque personne suivie a sa propre couleur, la même partout (grille, listes, fiche, Règles).

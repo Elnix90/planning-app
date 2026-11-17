@@ -167,17 +167,13 @@ async fn event_attendees(app: AppHandle, id: i64) -> Result<Vec<Person>, String>
     Ok(list)
 }
 
-/// For each event, the full names of the followed people registered to it (events without any are left out).
-///
-/// The events not in the cache are read `MAX_PARALLEL` at a time. An event whose list cannot be
-/// read is skipped (this information is optional).
-#[tauri::command]
-async fn followed_in(app: AppHandle, ids: Vec<i64>) -> Result<HashMap<i64, Vec<String>>, String> {
-    let people = settings::load().people;
-    if people.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let ids: Vec<i64> = ids.into_iter().take(150).collect();
+/// Attendee lists of `ids`: from the 10-minute cache, the others read `MAX_PARALLEL` at a time
+/// (and cached). An event whose list cannot be read is left out; the first error comes along.
+async fn attendee_lists(
+    app: &AppHandle,
+    ids: Vec<i64>,
+    people: &[String],
+) -> Result<(Vec<(i64, Vec<Person>)>, Option<String>), String> {
     let mut lists: Vec<(i64, Vec<Person>)> = vec![];
     let mut missing = vec![];
     {
@@ -192,7 +188,7 @@ async fn followed_in(app: AppHandle, ids: Vec<i64>) -> Result<HashMap<i64, Vec<S
     }
     let mut first_error = None;
     if !missing.is_empty() {
-        let followed = people.clone();
+        let followed = people.to_vec();
         let read = run(app.clone(), move |c| {
             Ok(parallel(&missing, MAX_PARALLEL, |&id| (id, attendees::attendees(c, id, &followed))))
         })
@@ -211,6 +207,19 @@ async fn followed_in(app: AppHandle, ids: Vec<i64>) -> Result<HashMap<i64, Vec<S
             }
         }
     }
+    Ok((lists, first_error))
+}
+
+/// For each event, the full names of the followed people registered to it (events without any are left out).
+/// An event whose list cannot be read is skipped (this information is optional).
+#[tauri::command]
+async fn followed_in(app: AppHandle, ids: Vec<i64>) -> Result<HashMap<i64, Vec<String>>, String> {
+    let people = settings::load().people;
+    if people.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids: Vec<i64> = ids.into_iter().take(150).collect();
+    let (lists, first_error) = attendee_lists(&app, ids, &people).await?;
     // Nothing could be read at all (offline, session expired): say so rather than "nobody".
     if let Some(e) = first_error.filter(|_| lists.is_empty()) {
         return Err(e);
@@ -227,6 +236,68 @@ async fn followed_in(app: AppHandle, ids: Vec<i64>) -> Result<HashMap<i64, Vec<S
             (!names.is_empty()).then_some((id, names))
         })
         .collect())
+}
+
+/// More activities than this in one period: too many requests to rebuild a schedule (a month of
+/// my cursus is about 110).
+const MAX_SCHEDULE_EVENTS: usize = 400;
+
+/// The activities of a followed person over a period. The API refuses another student's planning
+/// (`student=<login>`: 403), so it is rebuilt from the attendee lists of my own cursus and semester:
+/// those of other cursus answer 403 too, so their activities elsewhere cannot be seen.
+/// Only for someone both followed and ticked in the rules. Like every attendee list, it stays in
+/// the app: never saved to disk, never sent to the MCP server or the agent.
+#[tauri::command]
+async fn person_week(app: AppHandle, name: String, start: String, end: String) -> Result<Vec<WeekItem>, String> {
+    let rules = settings::load();
+    if !rules::schedule_allowed(&rules, &name) {
+        return Err("Cet emploi du temps n'est pas coché dans Règles.".into());
+    }
+    let (start, end) = (parse_date(&start)?, parse_date(&end)?);
+    let events = run(app.clone(), move |c| planning::list_events(c, start, end)).await?;
+    if events.len() > MAX_SCHEDULE_EVENTS {
+        return Err("Période trop longue pour reconstituer un emploi du temps : choisis au plus un mois.".into());
+    }
+    let ids = events.iter().map(|e| e.id).collect();
+    let (lists, first_error) = attendee_lists(&app, ids, &rules.people).await?;
+    if let Some(e) = first_error.filter(|_| lists.is_empty()) {
+        return Err(e);
+    }
+    let who = [name];
+    let theirs: std::collections::HashSet<i64> = lists
+        .iter()
+        .filter(|(_, list)| list.iter().any(|p| attendees::is_followed(p, &who)))
+        .map(|(id, _)| *id)
+        .collect();
+    events
+        .into_iter()
+        .filter(|e| theirs.contains(&e.id))
+        .map(|event| {
+            let rule = rules::classify(&event.title, parse_any(&event.start)?, &rules);
+            Ok(WeekItem { event, rule })
+        })
+        .collect()
+}
+
+/// The activities of a promotion listed in the rules ("cursusCode:promotion"), from the
+/// `promotions` filter of `/events`. Who attends them cannot be read (403 outside my cursus).
+#[tauri::command]
+async fn promotion_week(app: AppHandle, promotion: String, start: String, end: String) -> Result<Vec<WeekItem>, String> {
+    let rules = settings::load();
+    if !rules::promotion_allowed(&rules, &promotion) {
+        return Err("Cette promotion n'est pas dans tes règles.".into());
+    }
+    let (start, end) = (parse_date(&start)?, parse_date(&end)?);
+    run(app, move |c| {
+        planning::list_promotion_events(c, start, end, &promotion)?
+            .into_iter()
+            .map(|event| {
+                let rule = rules::classify(&event.title, parse_any(&event.start)?, &rules);
+                Ok(WeekItem { event, rule })
+            })
+            .collect()
+    })
+    .await
 }
 
 /// Forgets the short read cache of the client (manual refresh: the user wants fresh data).
@@ -276,6 +347,8 @@ fn main() {
             writes_enabled,
             event_attendees,
             followed_in,
+            person_week,
+            promotion_week,
             clear_cache,
         ])
         .run(tauri::generate_context!())

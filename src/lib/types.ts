@@ -116,6 +116,10 @@ export interface Settings {
   maxOptionalPerDay: number;
   avoidOverlaps: boolean;
   alertDays: number;
+  /** Followed people whose schedule can be shown in Semaine (app only, not in rules.md). */
+  schedules: string[];
+  /** Promotions whose planning can be shown in Semaine, as "cursusCode:promotion". */
+  promotions: string[];
 }
 
 export interface Profile {

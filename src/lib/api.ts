@@ -29,6 +29,11 @@ export const api = {
   setRefused: (ids: number[]) => invoke<void>("set_refused", { ids }),
   writesEnabled: () => invoke<boolean>("writes_enabled"),
   eventAttendees: (id: number) => invoke<Person[]>("event_attendees", { id }),
+  /** Activities of a followed person ticked in Règles, rebuilt from the attendee lists of every cursus. */
+  personWeek: (name: string, start: string, end: string) => invoke<WeekItem[]>("person_week", { name, start, end }),
+  /** Activities of a promotion listed in Règles ("cursusCode:promotion"). */
+  promotionWeek: (promotion: string, start: string, end: string) =>
+    invoke<WeekItem[]>("promotion_week", { promotion, start, end }),
   /** Followed people per event id (events without any are absent). */
   followedIn: (ids: number[]) => invoke<Record<string, string[]>>("followed_in", { ids }),
   /** Drops the backend's short read cache (before a refresh). */

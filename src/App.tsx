@@ -5,7 +5,7 @@ import { BottomNav, NAV, Sidebar, type Page } from "./components/Sidebar";
 import { Toast } from "./components/ui";
 import { api } from "./lib/api";
 import { addDays, mondayOf, upcomingMonday } from "./lib/format";
-import { applyTheme, loadPrefs, onSystemThemeChange, PrefsContext, savePrefs, THEMES, type Prefs } from "./lib/prefs";
+import { applyTheme, loadPrefs, PrefsContext, savePrefs, THEMES, type Prefs } from "./lib/prefs";
 import { colorFor, PeopleContext, sameName, useFollowed, type People } from "./lib/followed";
 import type { Profile, Settings as Rules } from "./lib/types";
 import { useWatcher } from "./lib/watcher";
@@ -49,7 +49,6 @@ export default function App() {
 
   useEffect(() => {
     applyTheme(prefs);
-    return onSystemThemeChange(() => applyTheme(prefs));
   }, [prefs]);
 
   useEffect(() => {
@@ -223,6 +222,7 @@ export default function App() {
             {page === "week" ? (
               <Week
                 settings={rules}
+                myCursus={profile?.cursus ?? null}
                 version={version}
                 start={weekStart}
                 onStart={setWeekStart}
@@ -241,6 +241,7 @@ export default function App() {
                 {page === "rules" && (
                   <RulesPage
                     settings={rules}
+                    myCursus={profile?.cursus ?? null}
                     notify={notify}
                     onSaved={(s) => {
                       setRules(s);
