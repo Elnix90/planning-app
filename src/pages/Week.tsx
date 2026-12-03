@@ -117,8 +117,9 @@ export function Week({ settings, myCursus, version, start, onStart, span, onSpan
         : weekQuery(period.from, period.days);
   const { data: loaded, error, loading, savedAt } = useCached<WeekItem[]>(current.key, version, current.load);
   // Where I have a slot, the grid and the list show my slot only, not the whole activity.
-  const slots = useMySlots(loaded, version);
-  const items = useMemo(() => loaded && withMySlot(loaded, slots), [loaded, slots]);
+  // Not on someone else's schedule: their activity keeps its own hours, not my slot.
+  const slots = useMySlots(owner === null ? loaded : undefined, version);
+  const items = useMemo(() => (loaded && owner === null ? withMySlot(loaded, slots) : loaded), [loaded, slots, owner]);
 
   // Once this period is up to date, load the one before and the one after in the background,
   // so ← / → are instant too. Short delay: a click right after the page shows goes first.
