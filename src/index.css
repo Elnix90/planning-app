@@ -382,6 +382,26 @@ html[data-transparent="true"] body {
   background: color-mix(in srgb, var(--color-bg) 90%, transparent);
 }
 
+/* Reminder popup window: only the island or card is drawn, the rest of the window is see-through. */
+html[data-popup="true"],
+html[data-popup="true"] body {
+  background: transparent;
+  overflow: hidden;
+}
+@keyframes popup-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+}
+.popup-in {
+  animation: popup-in 180ms ease-out;
+}
+@keyframes popup-countdown {
+  from { width: 100%; }
+  to { width: 0%; }
+}
+.popup-countdown {
+  animation: popup-countdown linear forwards;
+}
+
 /* The one glow of the app: the main action. */
 .btn-primary {
   box-shadow: 0 0 12px color-mix(in srgb, var(--color-accent) 28%, transparent);

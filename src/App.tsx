@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { EventDialog } from "./components/EventDialog";
 import { Palette, ShortcutsHelp, type Command } from "./components/Palette";
@@ -126,6 +127,26 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [refresh, prefs.refreshMinutes]);
 
+  // "Voir l'activité" in a reminder popup.
+  useEffect(() => {
+    const unlisten = listen<number>("open-event", (e) => {
+      setPage("week");
+      openEvent(e.payload);
+    }).catch(() => undefined);
+    return () => void unlisten.then((stop) => stop?.());
+  }, [openEvent]);
+
+  // Popups on or off, also known to Rust at the next launch (XWayland on GNOME/KDE, reminder.rs).
+  useEffect(() => {
+    api.setPopupsEnabled(prefs.reminderPopup !== "none").catch(() => undefined);
+  }, [prefs.reminderPopup]);
+
+  // "Actualiser" in the tray menu.
+  useEffect(() => {
+    const unlisten = listen("tray-refresh", refresh).catch(() => undefined);
+    return () => void unlisten.then((stop) => stop?.());
+  }, [refresh]);
+
   // Global shortcuts; page-specific ones (←, →, T, /, F) live in Week.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -208,7 +229,7 @@ export default function App() {
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Phone: compact top bar with search; BottomNav replaces the sidebar. */}
           <header className="flex shrink-0 items-center justify-between border-b border-line px-4 py-2.5 md:hidden">
-            <p className="text-[15px] font-semibold text-fg">Planning</p>
+            <p className="text-[15px] font-semibold text-fg">Epiplan</p>
             <button
               type="button"
               onClick={() => setOverlay("palette")}

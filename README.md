@@ -1,4 +1,4 @@
-# Planning
+# Epiplan
 
 Application de bureau pour gérer son planning my.epitech.eu : propositions selon tes règles,
 semaine heure par heure, inscriptions vérifiées, notifications et rappels.
@@ -16,6 +16,8 @@ Linux, Windows et macOS.
 - **Règles** : mots-clés, personnes suivies, exclusions, horaires. Enregistrées dans `rules.md`, lu aussi par l'agent `/planning`.
 - **Paramètres** : 13 thèmes sombres (Tokyo Night par défaut, Catppuccin Mocha et Macchiato, Nord, Gruvbox, Dracula, Rosé Pine, GitHub Dark, One Dark, Solarized Dark, Everforest, Kanagawa, Monokai Pro) (ou celui du système), transparence (Linux), notifications, rappels, actualisation.
 - **Notifications** : planning modifié (ajout, retrait, horaire), nouvelles propositions, rappel avant chaque activité.
+- **Rappels en popup** (Paramètres › Style du rappel, désactivé par défaut) : une île en haut de l'écran, une carte en haut à droite ou une carte au centre, par-dessus les autres fenêtres, au lieu d'une notification. « Tester » montre un exemple, tout comme `planning-app --preview-reminder island|card|center`, même quand l'app tourne déjà.
+- **Arrière-plan** : fermer la fenêtre la cache, l'app reste dans la barre système (Ouvrir Epiplan, Actualiser, Quitter) et les notifications et rappels continuent. `--hidden` démarre sans fenêtre, pour le lancement à la connexion.
 - **Recherche** : `Ctrl K` partout, sans tenir compte des accents. `?` affiche tous les raccourcis.
 - Responsive : ordinateur, tablette, téléphone.
 
@@ -24,7 +26,58 @@ Linux, Windows et macOS.
 - Les inscriptions sont **désactivées** sauf si l'app est lancée avec `EPIPLAN_ENABLE_WRITES=1`. Chaque inscription est d'abord simulée (dry run), puis confirmée. 5 au plus par lancement (`EPIPLAN_MAX_WRITES`), toutes notées dans `audit.jsonl`.
 - Jetons dans `~/.config/epiplan/tokens.json`, lisibles par l'utilisateur seul (`0600` sous Unix).
 - Seul réseau : `https://my.epitech.eu/api`. Content Security Policy stricte (aucun script externe), prototypes JS figés, permissions Tauri minimales (`core:default`, `notification:default`).
-- Une seule instance à la fois : un second lancement remet la fenêtre existante au premier plan.
+- Une seule instance à la fois : un second lancement remet la fenêtre existante au premier plan (sauf avec `--hidden`). Seul « Quitter » dans la barre système arrête l'app.
+
+## Installer sur Linux
+
+### Ubuntu (22.04 ou plus récent), Debian
+
+```sh
+sudo apt install build-essential curl wget file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+  libayatana-appindicator3-dev librsvg2-dev
+curl https://sh.rustup.rs -sSf | sh          # Rust
+# Node.js 20 ou plus récent (nvm, ou le paquet de nodesource)
+npm ci
+npx tauri build --bundles deb                 # puis : sudo apt install ./target/release/bundle/deb/*.deb
+```
+
+L'icône de la barre système s'affiche avec l'extension « Ubuntu AppIndicators » (active par défaut sur Ubuntu).
+Sur un bureau Wayland autre que Hyprland (GNOME, KDE…), l'app passe par XWayland pour pouvoir placer ses popups,
+seulement quand un style de popup est choisi (à partir du lancement suivant) ;
+`GDK_BACKEND=wayland` force le Wayland natif, mais les popups s'ouvrent alors là où le bureau le décide.
+Lancement à la connexion : Paramètres › Démarrage.
+
+### Arch, Hyprland
+
+```sh
+sudo pacman -S --needed webkit2gtk-4.1 libappindicator-gtk3 librsvg rust nodejs npm
+npm ci && npx tauri build --no-bundle
+install -Dm755 target/release/planning-app ~/.local/bin/planning-app
+```
+
+Hyprland ne lit pas les lancements automatiques des autres bureaux ni ne laisse une app placer ses fenêtres.
+Dans la config (ici en Lua ; en `hyprland.conf` : `exec-once` et `windowrule`) :
+
+```lua
+hl.on("hyprland.start", function ()
+    hl.exec_cmd("env EPIPLAN_ENABLE_WRITES=1 planning-app --hidden")
+end)
+
+local epiplan = "^(Epiplan rappel)(.*)$"
+hl.window_rule({match = {title = epiplan }, float = true})
+hl.window_rule({match = {title = epiplan }, pin = true})
+hl.window_rule({match = {title = epiplan }, no_initial_focus = true})
+hl.window_rule({match = {title = epiplan }, decorate = false})
+hl.window_rule({match = {title = "^(Epiplan rappel île)$" },    move = {"(monitor_w*.5-window_w*.5)", 8}})
+hl.window_rule({match = {title = "^(Epiplan rappel carte)$" },  move = {"(monitor_w-window_w-16)", 56}})
+hl.window_rule({match = {title = "^(Epiplan rappel centre)$" }, center = true})
+```
+
+### Connexion
+
+L'app lit les jetons de `~/.config/epiplan/tokens.json`, créés par `epiplan login`
+([outils Python epiplan](https://github.com/daniilsys/epiplan)). Pour renouveler la session toute seule,
+elle cherche le script de connexion dans `~/epiplan/epilogin.py` : installe les outils à cet endroit.
 
 ## Développement
 
@@ -39,7 +92,7 @@ npx tauri build --no-bundle   # binaire seul : target/release/planning-app
 | Dossier | Contenu |
 |---|---|
 | `crates/planning-core` | Client my.epitech.eu, règles, conseils, écritures gardées (partagé avec le serveur MCP) |
-| `src-tauri` | Coque Tauri : commandes minces, plugins (notifications, instance unique, état de fenêtre) |
+| `src-tauri` | Coque Tauri : commandes minces, plugins (notifications, instance unique, état de fenêtre), icône de la barre système |
 | `src/lib` | Logique sans interface : dates, mise en page de la grille, surveillance, erreurs, thèmes. Testée dans `logic.test.ts` |
 | `src/pages`, `src/components` | Interface |
 

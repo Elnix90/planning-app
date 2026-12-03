@@ -3,7 +3,8 @@
     "windows": [
       {
         "label": "main",
-        "title": "Planning",
+        "title": "Epiplan",
+        "visible": false,
         "width": 1040,
         "height": 760,
         "minWidth": 360,

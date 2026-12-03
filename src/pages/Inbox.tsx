@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { dayKey, hm, longDay, toDate, WEEKDAYS_SHORT, ymd } from "../lib/format";
+import { addDays, dayKey, hm, longDay, mondayOf, toDate, WEEKDAYS_SHORT, ymd } from "../lib/format";
 import { useCached } from "../lib/cache";
 import { useNow } from "../lib/now";
 import { useFollowed } from "../lib/followed";
+import { registeredTwin, twinWarning } from "../lib/twins";
 import type { Advice, Pick, WeekItem } from "../lib/types";
 import { Button, Empty, ModuleTag, PageHeader, PeopleLine, StaleNotice } from "../components/ui";
 
@@ -22,6 +23,10 @@ export function Inbox({ writes, version, notify, onOpen, onChanged, upcoming }: 
   const today = ymd(useNow());
   // Shared with the watcher, which asks for the same advice at each refresh.
   const { data: advice, error, savedAt } = useCached<Advice>(`advice:${today}`, version, () => api.advice(today));
+  // `upcoming` starts today: the days already past this week come from the Week page's cache.
+  const [monday, nextMonday] = [ymd(mondayOf(new Date(today + "T12:00"))), ymd(addDays(mondayOf(new Date(today + "T12:00")), 7))];
+  const { data: thisWeek } = useCached<WeekItem[]>(`week:${monday}:${nextMonday}`, version, () => api.week(monday, nextMonday));
+  const known = useMemo(() => [...(thisWeek ?? []), ...upcoming].map((i) => i.event), [thisWeek, upcoming]);
   const [refused, setRefused] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
 
@@ -158,6 +163,10 @@ export function Inbox({ writes, version, notify, onOpen, onChanged, upcoming }: 
                           <ModuleTag code={p.ev.module.code} />
                           {p.reasons.length > 0 && <span className="truncate text-xs text-faint">{p.reasons.join(", ")}</span>}
                         </p>
+                        {(() => {
+                          const twin = registeredTwin(p.ev, known);
+                          return twin && <p className="mt-1 text-xs text-yellow">{twinWarning(twin)}</p>;
+                        })()}
                         {people[p.ev.id] && (
                           <p className="mt-1.5">
                             <PeopleLine names={people[p.ev.id]} size={20} className="text-xs font-medium text-fg" />

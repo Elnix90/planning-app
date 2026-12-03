@@ -1,8 +1,11 @@
-//! Planning desktop app: Tauri shell over `planning-core`.
+//! Epiplan desktop app: Tauri shell over `planning-core`.
 //! Every command is a thin wrapper. Network work runs on a blocking thread so the UI never freezes.
 //! The client is shared: independent commands (a week, an activity sheet) run side by side.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod autostart;
+mod reminder;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -18,7 +21,10 @@ use planning_core::rules::{self, Classification, Settings};
 use planning_core::settings;
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_window_state::StateFlags;
 
 /// Created at the first command (it may run the SSO login), then shared without holding the lock.
 type Shared = Mutex<Option<Arc<Client>>>;
@@ -316,22 +322,91 @@ fn writes_enabled() -> bool {
     std::env::var("EPIPLAN_ENABLE_WRITES").ok().as_deref() == Some("1")
 }
 
+/// Launched at login with `--hidden`: the window stays hidden, only the tray icon shows.
+const HIDDEN_FLAG: &str = "--hidden";
+
+/// Event the frontend listens to: the tray's "Actualiser" runs the same refresh as Ctrl R.
+const REFRESH_EVENT: &str = "tray-refresh";
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn toggle_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
+            let _ = w.hide();
+        } else {
+            show_main(app);
+        }
+    }
+}
+
+/// Tray icon: the app keeps running (watcher, notifications, reminders) while the window is hidden.
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Ouvrir Epiplan", true, None::<&str>)?;
+    let refresh = MenuItem::with_id(app, "refresh", "Actualiser", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &refresh, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Epiplan")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_main(app),
+            "refresh" => {
+                let _ = app.emit(REFRESH_EVENT, ());
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        // Not emitted on Linux (StatusNotifierItem): there, any click opens the menu.
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
 fn main() {
+    reminder::prefer_x11();
     tauri::Builder::default()
         // A second launch focuses the existing window instead of opening another one
         // (two windows would poll my.epitech.eu twice and send every notification twice).
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
+        // A second `--hidden` launch (autostart while already running) leaves it as it is.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == "--preview-reminder") {
+                reminder::preview_from_args(app, &args);
+            } else if !args.iter().any(|a| a == HIDDEN_FLAG) {
+                show_main(app);
             }
         }))
-        // Remembers size, position and maximised state between launches.
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // Remembers size, position and maximised state between launches. Not visibility: the
+        // window starts hidden (config) and setup shows it unless `--hidden`.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
+                .with_filter(|label| !label.starts_with(reminder::LABEL_PREFIX))
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .manage(Shared::default())
         .manage(AttendeeCache::default())
+        .manage(reminder::Current::default())
         .invoke_handler(tauri::generate_handler![
             profile,
             week,
@@ -350,7 +425,33 @@ fn main() {
             person_week,
             promotion_week,
             clear_cache,
+            reminder::show_reminder,
+            reminder::reminder_data,
+            reminder::close_reminder,
+            reminder::open_from_reminder,
+            reminder::set_popups_enabled,
+            reminder::fold_reminder,
+            autostart::autostart_state,
+            autostart::set_autostart,
         ])
+        .setup(|app| {
+            build_tray(app.handle())?;
+            let args: Vec<String> = std::env::args().collect();
+            if !args.iter().any(|a| a == HIDDEN_FLAG || a == "--preview-reminder") {
+                show_main(app.handle());
+            }
+            reminder::preview_from_args(app.handle(), &args);
+            Ok(())
+        })
+        // Closing the window hides it: the webview (and its watcher) keeps running. "Quitter" in the tray quits.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .run(tauri::generate_context!())
-        .expect("error while running Planning");
+        .expect("error while running Epiplan");
 }

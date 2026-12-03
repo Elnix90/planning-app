@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, type ReminderStyle } from "../lib/api";
 import {
     askPermission,
     notify,
@@ -19,6 +19,35 @@ import {
 } from "../components/ui";
 
 type Props = { writes: boolean; toast: (text: string) => void };
+
+const POPUPS: { value: "none" | ReminderStyle; label: string }[] = [
+    { value: "none", label: "Notification du système" },
+    { value: "island", label: "Île en haut de l'écran" },
+    { value: "card", label: "Carte en haut à droite" },
+    { value: "center", label: "Carte au centre" },
+];
+
+/** A reminder 5 min ahead, to see the chosen style (id 0: "Voir" only shows the app). */
+function preview(style: ReminderStyle, theme: string) {
+    const at = (min: number) => {
+        const d = new Date(Date.now() + min * 60_000);
+        const p = (n: number) => String(n).padStart(2, "0");
+        const off = -d.getTimezoneOffset();
+        const tz = `${off >= 0 ? "+" : "-"}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`;
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}${tz}`;
+    };
+    return api.showReminder({
+        style,
+        id: 0,
+        title: "Mid-term ORGANIZED",
+        module: "G-PRO-100",
+        start: at(5),
+        end: at(25),
+        slot: true,
+        leave: true,
+        theme,
+    });
+}
 
 const REMINDERS = [
     { value: 0, label: "Pas de rappel" },
@@ -42,9 +71,11 @@ const HOURS = Array.from({ length: 24 }, (_, h) => ({
 export function Settings({ writes, toast }: Props) {
     const { prefs, setPrefs } = usePrefs();
     const [perm, setPerm] = useState<Permission>("unknown");
+    const [autostart, setAutostart] = useState<Awaited<ReturnType<typeof api.autostartState>> | null>(null);
 
     useEffect(() => {
         permission().then(setPerm);
+        api.autostartState().then(setAutostart).catch(() => setAutostart(null));
     }, []);
 
     const forget = () => {
@@ -153,7 +184,7 @@ export function Settings({ writes, toast }: Props) {
                         perm === "granted"
                             ? "Autorisées. Elles s'affichent quand la fenêtre n'est pas au premier plan."
                             : perm === "denied"
-                              ? "Refusées. Autorise « Planning » dans les réglages de notifications de ton système."
+                              ? "Refusées. Autorise « Epiplan » dans les réglages de notifications de ton système."
                               : "Pas encore autorisées."
                     }
                 >
@@ -162,7 +193,7 @@ export function Settings({ writes, toast }: Props) {
                             variant="outline"
                             onClick={() =>
                                 notify(
-                                    "Planning",
+                                    "Epiplan",
                                     "Les notifications fonctionnent.",
                                 )
                             }
@@ -210,6 +241,29 @@ export function Settings({ writes, toast }: Props) {
                     />
                 </FieldRow>
                 <FieldRow
+                    label="Style du rappel"
+                    hint="Une petite fenêtre par-dessus tout le reste, au lieu d'une notification. « Tester » en montre un exemple. Sous GNOME ou KDE, son placement prend effet au prochain lancement de l'app."
+                >
+                    <div className="flex items-center gap-2">
+                        <Select
+                            label="Style du rappel"
+                            value={prefs.reminderPopup}
+                            options={POPUPS}
+                            onChange={(v) => setPrefs({ reminderPopup: v })}
+                        />
+                        <Button
+                            variant="outline"
+                            onClick={() =>
+                                prefs.reminderPopup === "none"
+                                    ? notify("Dans 5 min", "Mid-term ORGANIZED\nTon créneau : exemple")
+                                    : preview(prefs.reminderPopup, prefs.theme).catch((e) => toast(`Rappel impossible : ${String(e)}`))
+                            }
+                        >
+                            Tester
+                        </Button>
+                    </div>
+                </FieldRow>
+                <FieldRow
                     label="Rappel 5 min avant"
                     hint="À l'heure de ton créneau quand l'activité en a, sinon au début de l'activité."
                 >
@@ -244,6 +298,35 @@ export function Settings({ writes, toast }: Props) {
                         onChange={(v) => setPrefs({ refreshMinutes: v })}
                     />
                 </FieldRow>
+            </Section>
+
+            <Section title="Démarrage">
+                {autostart?.hyprland ? (
+                    <FieldRow
+                        label="Lancer à l'ouverture de session"
+                        hint="Sur Hyprland, ajoute exec-once = planning-app --hidden à ta config (Hyprland ignore le réglage des autres bureaux)."
+                    >
+                        <span />
+                    </FieldRow>
+                ) : (
+                    autostart?.supported && (
+                        <FieldRow
+                            label="Lancer à l'ouverture de session"
+                            hint="Démarre caché dans la barre système, pour que les rappels arrivent même sans ouvrir l'app."
+                        >
+                            <Switch
+                                label="Lancer à l'ouverture de session"
+                                checked={autostart.enabled}
+                                onChange={(v) =>
+                                    api
+                                        .setAutostart(v)
+                                        .then(() => setAutostart({ ...autostart, enabled: v }))
+                                        .catch((e) => toast(`Réglage non enregistré : ${String(e)}`))
+                                }
+                            />
+                        </FieldRow>
+                    )
+                )}
             </Section>
 
             <Section title="Inscriptions">

@@ -3,7 +3,8 @@ import { api } from "../lib/api";
 import { useCached } from "../lib/cache";
 import { EXAM_COLOR, moduleColor } from "../lib/colors";
 import { hm, longDay } from "../lib/format";
-import type { ActionResult, Conflict, EventDetail, EventView } from "../lib/types";
+import { registeredTwin, twinWarning, weekRange } from "../lib/twins";
+import type { ActionResult, Conflict, EventDetail, EventView, WeekItem } from "../lib/types";
 import { Attendees } from "./Attendees";
 import { Button, Panel, Pill } from "./ui";
 
@@ -33,6 +34,11 @@ export function EventDialog({ eventId, version, writes, startRegister, onClose, 
   // Reopening an activity is instant until the next refresh (lib/cache.ts).
   const { data: detail, error: loadError } = useCached<EventDetail>(`event:${eventId}`, version, () =>
     api.eventDetail(eventId),
+  );
+  // The activity's week (same cache as the Week page), to spot a session of it I already have.
+  const week = detail ? weekRange(detail.event.start) : null;
+  const { data: weekItems } = useCached<WeekItem[]>(week?.key ?? "week:none", version, () =>
+    week ? api.week(week.from, week.to) : Promise.resolve([]),
   );
   const [error, setError] = useState<string | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
@@ -97,6 +103,7 @@ export function EventDialog({ eventId, version, writes, startRegister, onClose, 
   const openSlot = detail.slots.find((s) => !s.taken && !s.locked);
   const openFrom = openSlot ? hm(openSlot.start) : null;
   const needsSlot = ev.usesSlots && slot === null;
+  const twin = registeredTwin(ev, (weekItems ?? []).map((i) => i.event));
   const fill = ev.seats.max ? Math.min(100, (ev.seats.registered / ev.seats.max) * 100) : 0;
 
   const confirm = async () => {
@@ -171,6 +178,8 @@ export function EventDialog({ eventId, version, writes, startRegister, onClose, 
             </>
           )}
         </dl>
+
+        {twin && <p className="rounded-md bg-yellow/10 px-3 py-2 text-[13px] text-yellow">{twinWarning(twin)}</p>}
 
         {ev.usesSlots && ev.registered && (
           <p className="text-[13px] text-muted">
@@ -256,6 +265,7 @@ export function EventDialog({ eventId, version, writes, startRegister, onClose, 
               </div>
             ) : (
               <p className="text-[13px] text-fg">
+                {pending.kind === "register" && twin && <span className="block text-yellow">{twinWarning(twin)}</span>}
                 {pending.kind === "register" ? "Tout est vérifié. Confirmer l'inscription ?" : "Confirmer la désinscription ?"}
               </p>
             )}
