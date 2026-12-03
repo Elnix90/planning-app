@@ -14,6 +14,7 @@ import {
   ymd,
 } from "../lib/format";
 import { sameName, useFollowed, type FollowedMap } from "../lib/followed";
+import { useMySlots, withMySlot } from "../lib/slots";
 import { usePrefs } from "../lib/prefs";
 import { matchesAll } from "../lib/text";
 import type { EventView, ModuleRef, Settings, WeekItem } from "../lib/types";
@@ -114,7 +115,10 @@ export function Week({ settings, myCursus, version, start, onStart, span, onSpan
       : promo
         ? { key: `promo:${promo}:${from}:${to}`, load: () => api.promotionWeek(promo, from, to) }
         : weekQuery(period.from, period.days);
-  const { data: items, error, loading, savedAt } = useCached<WeekItem[]>(current.key, version, current.load);
+  const { data: loaded, error, loading, savedAt } = useCached<WeekItem[]>(current.key, version, current.load);
+  // Where I have a slot, the grid and the list show my slot only, not the whole activity.
+  const slots = useMySlots(loaded, version);
+  const items = useMemo(() => loaded && withMySlot(loaded, slots), [loaded, slots]);
 
   // Once this period is up to date, load the one before and the one after in the background,
   // so ← / → are instant too. Short delay: a click right after the page shows goes first.
