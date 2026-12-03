@@ -23,6 +23,8 @@ export interface Reminder {
   end: string;
   slot: boolean;
   leave: boolean;
+  /** The app's theme: the popup draws itself with it. */
+  theme?: string;
 }
 export type ReminderStyle = "island" | "card" | "center";
 
@@ -55,6 +57,8 @@ export const api = {
   reminderData: () => invoke<Reminder | null>("reminder_data"),
   closeReminder: () => invoke<void>("close_reminder"),
   openFromReminder: (id: number) => invoke<void>("open_from_reminder", { id }),
+  foldReminder: (folded: boolean) => invoke<void>("fold_reminder", { folded }),
+  setPopupsEnabled: (enabled: boolean) => invoke<void>("set_popups_enabled", { enabled }),
   autostartState: () => invoke<{ supported: boolean; enabled: boolean; hyprland: boolean }>("autostart_state"),
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
 };

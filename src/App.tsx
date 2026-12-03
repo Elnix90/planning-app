@@ -136,6 +136,11 @@ export default function App() {
     return () => void unlisten.then((stop) => stop?.());
   }, [openEvent]);
 
+  // Popups on or off, also known to Rust at the next launch (XWayland on GNOME/KDE, reminder.rs).
+  useEffect(() => {
+    api.setPopupsEnabled(prefs.reminderPopup !== "none").catch(() => undefined);
+  }, [prefs.reminderPopup]);
+
   // "Actualiser" in the tray menu.
   useEffect(() => {
     const unlisten = listen("tray-refresh", refresh).catch(() => undefined);

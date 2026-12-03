@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type Reminder } from "../lib/api";
+import { applyTheme, knownTheme, loadPrefs } from "../lib/prefs";
 import { moduleColor } from "../lib/colors";
 import { hm } from "../lib/format";
 
@@ -28,7 +29,14 @@ export function ReminderPopup() {
   const minutes = r ? Math.max(0, Math.ceil((Date.parse(r.start) - now) / 60_000)) : 0;
 
   useEffect(() => {
-    api.reminderData().then(setR).catch(() => api.closeReminder());
+    api
+      .reminderData()
+      .then((data) => {
+        // Same theme as the app at the time of the reminder (else the saved one, already applied).
+        if (data?.theme) applyTheme({ ...loadPrefs(), theme: knownTheme(data.theme) });
+        setR(data);
+      })
+      .catch(() => api.closeReminder());
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && api.closeReminder();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -47,6 +55,10 @@ export function ReminderPopup() {
       return () => window.clearTimeout(id);
     }
   }, [r, open]);
+  // Folded, the window shrinks to the pill: a transparent window still takes clicks on X11.
+  useEffect(() => {
+    if (r?.style === "island") api.foldReminder(!open).catch(() => undefined);
+  }, [r, open]);
   // The pill goes once the activity has started.
   const started = r !== null && now > Date.parse(r.start) + 60_000;
   useEffect(() => {
@@ -64,7 +76,7 @@ export function ReminderPopup() {
     return (
       <div className="flex h-full items-start justify-center pt-1">
         {open ? (
-          <div className="popup-in w-[440px] rounded-[26px] border border-line-strong bg-black px-5 pt-4 pb-3.5 text-fg">
+          <div className="popup-in w-[440px] rounded-[26px] border border-line-strong bg-card px-5 pt-4 pb-3.5 text-fg">
             <div className="flex items-center gap-3.5">
               <div
                 className="grid size-[52px] shrink-0 place-items-center rounded-full border-[3px] leading-none"
@@ -95,7 +107,7 @@ export function ReminderPopup() {
             type="button"
             onClick={() => setOpen(true)}
             aria-label={`${r.title} ${left(minutes)}. Déplier`}
-            className="popup-in flex h-10 w-[360px] items-center gap-2.5 rounded-full border border-line-strong bg-black pr-2 pl-3.5 text-fg"
+            className="popup-in flex h-10 w-[360px] items-center gap-2.5 rounded-full border border-line-strong bg-card pr-2 pl-3.5 text-fg"
           >
             <span className="size-2 shrink-0 rounded-[3px]" style={{ background: color }} />
             <span className="min-w-0 flex-1 truncate text-left text-[13px] font-medium">{r.title}</span>

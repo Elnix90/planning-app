@@ -32,6 +32,9 @@ pub struct Reminder {
     pub slot: bool,
     /// The "leave now" reminder.
     pub leave: bool,
+    /// The app's theme when the reminder was sent (none from `--preview-reminder`: the saved one).
+    #[serde(default)]
+    pub theme: Option<String>,
 }
 
 #[derive(Default)]
@@ -76,6 +79,7 @@ pub fn preview_from_args(app: &AppHandle, args: &[String]) {
         end: at(25),
         slot: true,
         leave: true,
+        theme: None,
     };
     let _ = show(app, &app.state::<Current>(), sample);
 }
@@ -90,8 +94,12 @@ fn show(app: &AppHandle, current: &Current, reminder: Reminder) -> Result<(), St
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html#reminder".into()))
         .title(title_of(&style))
         .inner_size(w, h)
+        // Resizable but pinned: GTK sizes a non-resizable window to what the webview asks for
+        // (200 px high) and ignores the island folding into its pill.
+        .min_inner_size(w, h)
+        .max_inner_size(w, h)
         .decorations(false)
-        .resizable(false)
+        .resizable(true)
         .transparent(true)
         .shadow(false)
         .always_on_top(true)
@@ -153,15 +161,61 @@ pub fn open_from_reminder(app: AppHandle, id: i64) {
     }
 }
 
+/// Marker file: present while a popup style is chosen in the settings (the choice itself lives in
+/// the webview's storage, which Rust cannot read before GTK starts).
+fn popups_marker() -> std::path::PathBuf {
+    planning_core::client::config_dir().join("reminder-popups")
+}
+
+/// Settings › Style du rappel: remembers whether popups are on, for `prefer_x11` at the next launch.
+#[tauri::command]
+pub fn set_popups_enabled(enabled: bool) -> Result<(), String> {
+    let path = popups_marker();
+    if enabled {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, b"").map_err(|e| e.to_string())
+    } else {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Island folded into its pill: the window shrinks to the pill's height. A transparent window
+/// still takes clicks on X11, so the full-size window would block the top of the screen until
+/// the activity starts. Only the height changes: the pill stays centred without moving the window
+/// (Hyprland ignores an app's own moves).
+#[tauri::command]
+pub fn fold_reminder(window: tauri::WebviewWindow, folded: bool) -> Result<(), String> {
+    if !window.label().starts_with(LABEL_PREFIX) {
+        return Ok(());
+    }
+    let (w, h) = size_of("island");
+    let height = if folded { ISLAND_FOLDED_HEIGHT } else { h };
+    // Its minimum and maximum are pinned to its size (see `show`): move them with it.
+    let size = tauri::LogicalSize::new(w, height);
+    window.set_min_size(Some(size)).map_err(|e| e.to_string())?;
+    window.set_max_size(Some(size)).map_err(|e| e.to_string())?;
+    window.set_size(size).map_err(|e| e.to_string())
+}
+
+/// The pill (40 px) and the 4 px above it.
+const ISLAND_FOLDED_HEIGHT: f64 = 48.0;
+
 /// Wayland gives apps no way to place their windows. Hyprland places the popup with its window
-/// rules; elsewhere (GNOME, KDE…) the app runs through XWayland, where it can.
+/// rules; elsewhere (GNOME, KDE…) the app runs through XWayland, where it can, but only once a
+/// popup style is chosen (or for `--preview-reminder`): otherwise the app stays native Wayland.
 /// Must run before Tauri starts GTK. An explicit GDK_BACKEND always wins.
 pub fn prefer_x11() {
     #[cfg(target_os = "linux")]
     {
         let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
         let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
-        if wayland && !hyprland && std::env::var_os("GDK_BACKEND").is_none() {
+        let popups = popups_marker().exists() || std::env::args().any(|a| a == "--preview-reminder");
+        if wayland && !hyprland && popups && std::env::var_os("GDK_BACKEND").is_none() {
             std::env::set_var("GDK_BACKEND", "x11");
         }
     }

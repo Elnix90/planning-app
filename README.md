@@ -42,7 +42,8 @@ npx tauri build --bundles deb                 # puis : sudo apt install ./target
 ```
 
 L'icône de la barre système s'affiche avec l'extension « Ubuntu AppIndicators » (active par défaut sur Ubuntu).
-Sur un bureau Wayland autre que Hyprland (GNOME, KDE…), l'app passe par XWayland pour pouvoir placer ses popups ;
+Sur un bureau Wayland autre que Hyprland (GNOME, KDE…), l'app passe par XWayland pour pouvoir placer ses popups,
+seulement quand un style de popup est choisi (à partir du lancement suivant) ;
 `GDK_BACKEND=wayland` force le Wayland natif, mais les popups s'ouvrent alors là où le bureau le décide.
 Lancement à la connexion : Paramètres › Démarrage.
 

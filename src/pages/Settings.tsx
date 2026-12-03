@@ -28,7 +28,7 @@ const POPUPS: { value: "none" | ReminderStyle; label: string }[] = [
 ];
 
 /** A reminder 5 min ahead, to see the chosen style (id 0: "Voir" only shows the app). */
-function preview(style: ReminderStyle) {
+function preview(style: ReminderStyle, theme: string) {
     const at = (min: number) => {
         const d = new Date(Date.now() + min * 60_000);
         const p = (n: number) => String(n).padStart(2, "0");
@@ -45,6 +45,7 @@ function preview(style: ReminderStyle) {
         end: at(25),
         slot: true,
         leave: true,
+        theme,
     });
 }
 
@@ -241,7 +242,7 @@ export function Settings({ writes, toast }: Props) {
                 </FieldRow>
                 <FieldRow
                     label="Style du rappel"
-                    hint="Une petite fenêtre par-dessus tout le reste, au lieu d'une notification. « Tester » en montre un exemple."
+                    hint="Une petite fenêtre par-dessus tout le reste, au lieu d'une notification. « Tester » en montre un exemple. Sous GNOME ou KDE, son placement prend effet au prochain lancement de l'app."
                 >
                     <div className="flex items-center gap-2">
                         <Select
@@ -255,7 +256,7 @@ export function Settings({ writes, toast }: Props) {
                             onClick={() =>
                                 prefs.reminderPopup === "none"
                                     ? notify("Dans 5 min", "Mid-term ORGANIZED\nTon créneau : exemple")
-                                    : preview(prefs.reminderPopup).catch((e) => toast(`Rappel impossible : ${String(e)}`))
+                                    : preview(prefs.reminderPopup, prefs.theme).catch((e) => toast(`Rappel impossible : ${String(e)}`))
                             }
                         >
                             Tester

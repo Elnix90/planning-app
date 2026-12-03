@@ -429,6 +429,8 @@ fn main() {
             reminder::reminder_data,
             reminder::close_reminder,
             reminder::open_from_reminder,
+            reminder::set_popups_enabled,
+            reminder::fold_reminder,
             autostart::autostart_state,
             autostart::set_autostart,
         ])

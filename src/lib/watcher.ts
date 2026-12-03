@@ -187,7 +187,7 @@ export function useWatcher({ prefs, version, toast }: Options) {
         if (prefs.reminderPopup === "none") notify(title, body);
         else
           api
-            .showReminder({ style: prefs.reminderPopup, id: t.id, title: t.title, module: t.module, start: t.start, end: t.end, slot: t.slot, leave })
+            .showReminder({ style: prefs.reminderPopup, id: t.id, title: t.title, module: t.module, start: t.start, end: t.end, slot: t.slot, leave, theme: prefs.theme })
             .catch(() => notify(title, body));
         done.push(...keys);
       }
@@ -197,7 +197,7 @@ export function useWatcher({ prefs, version, toast }: Options) {
     const id = window.setInterval(tick, 30_000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefs.reminderMinutes, prefs.leaveReminder, prefs.reminderPopup]);
+  }, [prefs.reminderMinutes, prefs.leaveReminder, prefs.reminderPopup, prefs.theme]);
 
   return items;
 }
