@@ -13,6 +13,19 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 
 const translated = (r: ActionResult): ActionResult => (r.error ? { ...r, error: frenchError(r.error) } : r);
 
+/** A reminder popup (src-tauri/src/reminder.rs). `id` 0: the settings' preview. */
+export interface Reminder {
+  style: ReminderStyle;
+  id: number;
+  title: string;
+  module: string;
+  start: string;
+  end: string;
+  slot: boolean;
+  leave: boolean;
+}
+export type ReminderStyle = "island" | "card" | "center";
+
 // One typed wrapper per Rust command (src-tauri/src/main.rs).
 export const api = {
   profile: () => invoke<Profile>("profile"),
@@ -38,4 +51,10 @@ export const api = {
   followedIn: (ids: number[]) => invoke<Record<string, string[]>>("followed_in", { ids }),
   /** Drops the backend's short read cache (before a refresh). */
   clearCache: () => invoke<void>("clear_cache"),
+  showReminder: (reminder: Reminder) => invoke<void>("show_reminder", { reminder }),
+  reminderData: () => invoke<Reminder | null>("reminder_data"),
+  closeReminder: () => invoke<void>("close_reminder"),
+  openFromReminder: (id: number) => invoke<void>("open_from_reminder", { id }),
+  autostartState: () => invoke<{ supported: boolean; enabled: boolean; hyprland: boolean }>("autostart_state"),
+  setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
 };

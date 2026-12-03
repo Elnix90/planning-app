@@ -28,6 +28,8 @@ export interface Prefs {
   notifyProposals: boolean;
   reminderMinutes: number; // 0 = no reminder
   leaveReminder: boolean; // 5 min before my slot / the activity
+  /** Reminders as a popup window instead of a system notification ("none": notification). */
+  reminderPopup: "none" | "island" | "card" | "center";
   hourStart: number;
   hourEnd: number;
 }
@@ -43,6 +45,7 @@ export const DEFAULT_PREFS: Prefs = {
   notifyProposals: true,
   reminderMinutes: 30,
   leaveReminder: true,
+  reminderPopup: "none",
   hourStart: 8,
   hourEnd: 19,
 };

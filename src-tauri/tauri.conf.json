@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Planning",
+  "productName": "Epiplan",
   "version": "0.2.3",
   "identifier": "local.planning.Planning",
   "build": {
@@ -13,7 +13,8 @@
     "windows": [
       {
         "label": "main",
-        "title": "Planning",
+        "title": "Epiplan",
+        "visible": false,
         "width": 1040,
         "height": 760,
         "minWidth": 360,

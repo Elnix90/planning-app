@@ -183,7 +183,12 @@ export function useWatcher({ prefs, version, toast }: Options) {
         const body = `${t.title}\n${t.slot ? `Ton créneau : ${hours}` : hours}, ${t.module}`;
         const title = leave ? `C'est l'heure d'y aller (${minutes} min)` : `Dans ${minutes} min`;
         toast(`${title} : ${t.title}`);
-        notify(title, body); // always: a reminder must reach you
+        // Always reaches you: the chosen popup, or a system notification (also if the popup fails).
+        if (prefs.reminderPopup === "none") notify(title, body);
+        else
+          api
+            .showReminder({ style: prefs.reminderPopup, id: t.id, title: t.title, module: t.module, start: t.start, end: t.end, slot: t.slot, leave })
+            .catch(() => notify(title, body));
         done.push(...keys);
       }
       if (due.length) write(KEYS.reminded, done.slice(-300));
@@ -192,7 +197,7 @@ export function useWatcher({ prefs, version, toast }: Options) {
     const id = window.setInterval(tick, 30_000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefs.reminderMinutes, prefs.leaveReminder]);
+  }, [prefs.reminderMinutes, prefs.leaveReminder, prefs.reminderPopup]);
 
   return items;
 }
