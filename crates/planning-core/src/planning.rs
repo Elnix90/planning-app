@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, TimeZone, Utc};
@@ -13,6 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::client::{config_dir, Client};
+use crate::parallel::both;
 
 const WINDOW_DAYS: i64 = 44; // API limit is 45
 static WRITES_DONE: AtomicU32 = AtomicU32::new(0);
@@ -26,7 +28,7 @@ pub fn parse_any(s: &str) -> Result<DateTime<FixedOffset>, String> {
         .map_err(|e| format!("bad date {s}: {e}"))
 }
 
-fn local(dt: DateTime<FixedOffset>) -> String {
+pub(crate) fn local(dt: DateTime<FixedOffset>) -> String {
     dt.with_timezone(&Paris).format("%Y-%m-%dT%H:%M%:z").to_string()
 }
 
@@ -117,6 +119,9 @@ pub struct SlotView {
     pub end: String,
     pub taken: bool,
     pub mine: bool,
+    /// Free, but not bookable yet: the activity fills its slots in order (`sequentialSlots`)
+    /// and an earlier block still has room.
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -158,7 +163,7 @@ impl ActionResult {
     }
 }
 
-pub fn profile(c: &mut Client) -> Result<Value, String> {
+pub fn profile(c: &Client) -> Result<Value, String> {
     let p = c.profile()?;
     let keys = [
         "login", "firstname", "lastname", "cursus", "semester", "tekYear", "promotion", "cursusSchoolYear",
@@ -172,7 +177,8 @@ pub fn profile(c: &mut Client) -> Result<Value, String> {
 
 // ---------- raw API helpers ----------
 
-fn fetch_events(c: &mut Client, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<Value>, String> {
+/// `cached`: may be served from the client's short cache (list views), never for write checks.
+fn fetch_events(c: &Client, start: DateTime<Utc>, end: DateTime<Utc>, cached: bool) -> Result<Vec<Value>, String> {
     let p = c.profile()?;
     let (cursus, semester) = (profile_field(&p, "cursus"), profile_field(&p, "semester"));
     let mut seen: HashSet<i64> = HashSet::new();
@@ -180,8 +186,9 @@ fn fetch_events(c: &mut Client, start: DateTime<Utc>, end: DateTime<Utc>) -> Res
     let mut cur = start;
     while cur < end {
         let next = std::cmp::min(cur + Duration::days(WINDOW_DAYS), end);
-        let items = c
-            .get(
+        let get = if cached { Client::get_cached } else { Client::get };
+        let items = get(
+                c,
                 "/events",
                 &[
                     ("startDate", api_time(cur)),
@@ -204,15 +211,16 @@ fn fetch_events(c: &mut Client, start: DateTime<Utc>, end: DateTime<Utc>) -> Res
     Ok(out)
 }
 
-fn my_event_ids(c: &mut Client, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<HashSet<i64>, String> {
+fn my_event_ids(c: &Client, start: DateTime<Utc>, end: DateTime<Utc>, cached: bool) -> Result<HashSet<i64>, String> {
     let p = c.profile()?;
     let (cursus, semester) = (profile_field(&p, "cursus"), profile_field(&p, "semester"));
     let mut ids = HashSet::new();
     let mut cur = start;
     while cur < end {
         let next = std::cmp::min(cur + Duration::days(WINDOW_DAYS), end);
-        let items = c
-            .get(
+        let get = if cached { Client::get_cached } else { Client::get };
+        let items = get(
+                c,
                 "/events",
                 &[
                     ("startDate", api_time(cur)),
@@ -233,7 +241,7 @@ fn my_event_ids(c: &mut Client, start: DateTime<Utc>, end: DateTime<Utc>) -> Res
     Ok(ids)
 }
 
-fn raw_modules(c: &mut Client) -> Result<Vec<Value>, String> {
+fn raw_modules(c: &Client) -> Result<Vec<Value>, String> {
     let p = c.profile()?;
     let year = profile_field(&p, "cursusSchoolYear");
     let resp = c
@@ -282,20 +290,58 @@ fn slim(ev: &Value, mine: &HashSet<i64>, now: DateTime<Utc>) -> Result<EventView
     })
 }
 
-fn slot_view(s: &Value, login: &str) -> Result<SlotView, String> {
+fn slot_view(s: &Value, login: &str, open: &HashSet<i64>) -> Result<SlotView, String> {
     let reg = &s["registration"];
     let taken = !reg.is_null();
-    let mine = taken && reg["student"]["login"].as_str() == Some(login);
+    // Group projects: whoever booked is in `student`, every member in `registeredStudents`.
+    let is_me = |s: &Value| s.get("student").unwrap_or(s)["login"].as_str() == Some(login);
+    let in_group = reg["registeredStudents"].as_array().is_some_and(|g| g.iter().any(is_me));
+    let mine = taken && (reg["student"]["login"].as_str() == Some(login) || in_group);
+    let id = s["id"].as_i64().unwrap_or_default();
     Ok(SlotView {
-        id: s["id"].as_i64().unwrap_or_default(),
+        id,
         start: local(parse_any(s["startDate"].as_str().unwrap_or_default())?),
         end: local(parse_any(s["endDate"].as_str().unwrap_or_default())?),
         taken,
         mine,
+        locked: !taken && !open.contains(&id),
     })
 }
 
-fn find_event(c: &mut Client, event_id: i64) -> Result<Option<Value>, String> {
+/// The free slots that can be booked right now.
+///
+/// Slots starting at the same time form a block. With `sequentialSlots`, only the first block
+/// that still has a free slot is open (in time order, or from the last one with
+/// `sequentialSlotsDescending`): the API refuses a later block with 409 "You must fill the
+/// current slot block before registering for a later one".
+fn open_slots(ev: &Value, slots: &[Value]) -> HashSet<i64> {
+    let start = |s: &Value| parse_any(s["startDate"].as_str().unwrap_or_default()).ok();
+    let free: Vec<&Value> = slots.iter().filter(|s| s["registration"].is_null()).collect();
+    let current = if ev["sequentialSlots"].as_bool() != Some(true) {
+        None
+    } else if ev["sequentialSlotsDescending"].as_bool() == Some(true) {
+        free.iter().filter_map(|s| start(s)).max()
+    } else {
+        free.iter().filter_map(|s| start(s)).min()
+    };
+    free.iter()
+        .filter(|s| current.is_none() || start(s) == current)
+        .filter_map(|s| s["id"].as_i64())
+        .collect()
+}
+
+/// Start of the open block, for the message when a later slot is asked for.
+fn open_block_start(ev: &Value, slots: &[Value]) -> String {
+    let open = open_slots(ev, slots);
+    slots
+        .iter()
+        .find(|s| s["id"].as_i64().is_some_and(|id| open.contains(&id)))
+        .and_then(|s| parse_any(s["startDate"].as_str().unwrap_or_default()).ok())
+        .map(local)
+        .unwrap_or_default()
+}
+
+fn find_event(c: &Client, event_id: i64) -> Result<Option<Value>, String> {
     let raw = c
         .get(&format!("/events/{event_id}"), &[])
         .map_err(|e| e.to_string())?;
@@ -305,6 +351,7 @@ fn find_event(c: &mut Client, event_id: i64) -> Result<Option<Value>, String> {
             c,
             start - Duration::days(before),
             start + Duration::days(after),
+            false,
         )?;
         if let Some(ev) = events.into_iter().find(|e| e["id"].as_i64() == Some(event_id)) {
             return Ok(Some(ev));
@@ -315,16 +362,53 @@ fn find_event(c: &mut Client, event_id: i64) -> Result<Option<Value>, String> {
 
 // ---------- reads ----------
 
-pub fn list_events(c: &mut Client, start: NaiveDate, end: NaiveDate) -> Result<Vec<EventView>, String> {
+pub fn list_events(c: &Client, start: NaiveDate, end: NaiveDate) -> Result<Vec<EventView>, String> {
     let (from, to) = (paris_midnight(start), paris_midnight(end));
-    let mine = my_event_ids(c, from, to)?;
+    // Two independent requests: sent together.
+    let (mine, raw) = both(|| my_event_ids(c, from, to, true), || fetch_events(c, from, to, true));
+    let (mine, mut raw) = (mine?, raw?);
     let now = Utc::now();
-    let mut raw = fetch_events(c, from, to)?;
     raw.sort_by_key(|ev| ev["startDate"].as_str().unwrap_or_default().to_string());
     raw.iter().map(|ev| slim(ev, &mine, now)).collect()
 }
 
-pub fn modules(c: &mut Client) -> Result<Vec<ModuleView>, String> {
+/// Activities of the modules followed by a promotion ("cursusCode:promotion", e.g. the year
+/// above), from the `promotions` filter of `/events`. Their attendee lists answer 403 outside my
+/// own cursus and semester: this shows what the promotion has, not who goes. `registered` still
+/// means *me*.
+pub fn list_promotion_events(c: &Client, start: NaiveDate, end: NaiveDate, promotion: &str) -> Result<Vec<EventView>, String> {
+    let (from, to) = (paris_midnight(start), paris_midnight(end));
+    let fetch = || -> Result<Vec<Value>, String> {
+        let mut seen: HashSet<i64> = HashSet::new();
+        let mut out = vec![];
+        let mut cur = from;
+        while cur < to {
+            let next = std::cmp::min(cur + Duration::days(WINDOW_DAYS), to);
+            let items = c
+                .get_cached(
+                    "/events",
+                    &[("startDate", api_time(cur)), ("endDate", api_time(next)), ("promotions", promotion.to_string())],
+                )
+                .map_err(|e| e.to_string())?;
+            for ev in array(items) {
+                let id = ev["id"].as_i64().unwrap_or_default();
+                let calendar = ev["isCalendarEvent"].as_bool().unwrap_or(false);
+                if !calendar && !ev["activityInstanceId"].is_null() && seen.insert(id) {
+                    out.push(ev);
+                }
+            }
+            cur = next;
+        }
+        Ok(out)
+    };
+    let (mine, raw) = both(|| my_event_ids(c, from, to, true), fetch);
+    let (mine, mut raw) = (mine?, raw?);
+    let now = Utc::now();
+    raw.sort_by_key(|ev| ev["startDate"].as_str().unwrap_or_default().to_string());
+    raw.iter().map(|ev| slim(ev, &mine, now)).collect()
+}
+
+pub fn modules(c: &Client) -> Result<Vec<ModuleView>, String> {
     let now = Utc::now();
     raw_modules(c)?
         .iter()
@@ -342,7 +426,7 @@ pub fn modules(c: &mut Client) -> Result<Vec<ModuleView>, String> {
         .collect()
 }
 
-pub fn event_detail(c: &mut Client, event_id: i64) -> Result<EventDetail, String> {
+pub fn event_detail(c: &Client, event_id: i64) -> Result<EventDetail, String> {
     let ev = find_event(c, event_id)?.ok_or("Cette activité n'est pas dans ton planning.")?;
     let login = profile_field(&c.profile()?, "login");
     let me = c
@@ -363,9 +447,11 @@ pub fn event_detail(c: &mut Client, event_id: i64) -> Result<EventDetail, String
         let raw_slots = c
             .get(&format!("/events/{event_id}/slots"), &[])
             .map_err(|e| e.to_string())?;
-        slots = array(raw_slots)
+        let raw_slots = array(raw_slots);
+        let open = open_slots(&ev, &raw_slots);
+        slots = raw_slots
             .iter()
-            .map(|s| slot_view(s, &login))
+            .map(|s| slot_view(s, &login, &open))
             .collect::<Result<Vec<_>, _>>()?;
         if slots.iter().any(|s| s.mine) {
             event.registered = true;
@@ -383,20 +469,48 @@ pub fn event_detail(c: &mut Client, event_id: i64) -> Result<EventDetail, String
 
 // ---------- guarded writes ----------
 
-fn audit(entry: Value) {
-    let path = config_dir().join("audit.jsonl");
-    let mut record = entry;
-    record["at"] = json!(Utc::now().with_timezone(&Paris).format("%Y-%m-%dT%H:%M:%S%:z").to_string());
-    let _ = fs::create_dir_all(config_dir());
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{record}");
+/// Everything a write depends on besides the API: kill switch, budget, counter, audit log.
+/// `from_env` is the real one; tests build their own so they never share state or touch
+/// `~/.config/epiplan/audit.jsonl`.
+pub(crate) struct Gate<'a> {
+    pub enabled: bool,
+    pub max: u32,
+    pub done: &'a AtomicU32,
+    pub audit: PathBuf,
+}
+
+impl Gate<'static> {
+    fn from_env() -> Self {
+        Gate {
+            enabled: std::env::var("EPIPLAN_ENABLE_WRITES").ok().as_deref() == Some("1"),
+            max: std::env::var("EPIPLAN_MAX_WRITES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5),
+            done: &WRITES_DONE,
+            audit: config_dir().join("audit.jsonl"),
+        }
+    }
+}
+
+impl Gate<'_> {
+    fn audit(&self, entry: Value) {
+        let mut record = entry;
+        record["at"] = json!(Utc::now().with_timezone(&Paris).format("%Y-%m-%dT%H:%M:%S%:z").to_string());
+        if let Some(dir) = self.audit.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&self.audit) {
+            let _ = writeln!(file, "{record}");
+        }
     }
 }
 
 // Single gate of every write (dry run, kill switch, budget, audit): kept flat on purpose.
 #[allow(clippy::too_many_arguments)]
 fn guarded_write(
-    c: &mut Client,
+    c: &Client,
+    gate: &Gate,
     action: &str,
     target: i64,
     reason: &str,
@@ -406,7 +520,7 @@ fn guarded_write(
     path: &str,
 ) -> ActionResult {
     if dry_run {
-        audit(json!({ "action": action, "target": target, "reason": reason, "dry_run": true }));
+        gate.audit(json!({ "action": action, "target": target, "reason": reason, "dry_run": true }));
         return ActionResult {
             ok: true,
             dry_run: true,
@@ -414,20 +528,18 @@ fn guarded_write(
             ..Default::default()
         };
     }
-    if std::env::var("EPIPLAN_ENABLE_WRITES").ok().as_deref() != Some("1") {
+    if !gate.enabled {
         return ActionResult::fail("Writes are disabled (set EPIPLAN_ENABLE_WRITES=1 on the server).");
     }
-    let max: u32 = std::env::var("EPIPLAN_MAX_WRITES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(5);
-    if WRITES_DONE.load(Ordering::SeqCst) >= max {
+    if gate.done.load(Ordering::SeqCst) >= gate.max {
         return ActionResult::fail("Write budget for this run exhausted.");
     }
     match c.call(method, path, &[], None) {
         Ok(_) => {
-            WRITES_DONE.fetch_add(1, Ordering::SeqCst);
-            audit(json!({ "action": action, "target": target, "reason": reason, "ok": true }));
+            gate.done.fetch_add(1, Ordering::SeqCst);
+            // The planning just changed: the next reads must see it.
+            c.clear_cache();
+            gate.audit(json!({ "action": action, "target": target, "reason": reason, "ok": true }));
             ActionResult {
                 ok: true,
                 dry_run: false,
@@ -437,14 +549,26 @@ fn guarded_write(
         }
         Err(e) => {
             let msg = e.to_string();
-            audit(json!({ "action": action, "target": target, "reason": reason, "ok": false, "error": msg }));
+            gate.audit(json!({ "action": action, "target": target, "reason": reason, "ok": false, "error": msg }));
             ActionResult::fail(msg)
         }
     }
 }
 
 pub fn register(
-    c: &mut Client,
+    c: &Client,
+    event_id: i64,
+    slot_id: Option<i64>,
+    reason: &str,
+    allow_overlap: bool,
+    dry_run: bool,
+) -> Result<ActionResult, String> {
+    register_with(c, &Gate::from_env(), event_id, slot_id, reason, allow_overlap, dry_run)
+}
+
+pub(crate) fn register_with(
+    c: &Client,
+    gate: &Gate,
     event_id: i64,
     slot_id: Option<i64>,
     reason: &str,
@@ -511,6 +635,13 @@ pub fn register(
         if !slot["registration"].is_null() {
             return Ok(ActionResult::fail("Slot does not exist or is taken."));
         }
+        if !open_slots(&ev, &slots).contains(&wanted) {
+            // Same rule as the API (409), caught by the dry run instead of the real write.
+            return Ok(ActionResult::fail(format!(
+                "Slots fill in order: pick a slot of the current block ({}).",
+                open_block_start(&ev, &slots)
+            )));
+        }
         (
             parse_any(slot["startDate"].as_str().unwrap_or_default())?.with_timezone(&Utc),
             parse_any(slot["endDate"].as_str().unwrap_or_default())?.with_timezone(&Utc),
@@ -521,8 +652,9 @@ pub fn register(
 
     if !allow_overlap {
         let (from, to) = (slot_start - Duration::days(1), slot_end + Duration::days(1));
-        let mine = my_event_ids(c, from, to)?;
-        let clashes: Vec<Conflict> = fetch_events(c, from, to)?
+        let (mine, events) = both(|| my_event_ids(c, from, to, false), || fetch_events(c, from, to, false));
+        let mine = mine?;
+        let clashes: Vec<Conflict> = events?
             .iter()
             .filter(|e| {
                 let id = e["id"].as_i64().unwrap_or_default();
@@ -536,7 +668,9 @@ pub fn register(
             .map(|e| Conflict {
                 id: e["id"].as_i64().unwrap_or_default(),
                 title: str_field(e, "fullTitle"),
-                start: str_field(e, "startDate"),
+                start: parse_any(e["startDate"].as_str().unwrap_or_default())
+                    .map(local)
+                    .unwrap_or_else(|_| str_field(e, "startDate")),
             })
             .collect();
         if !clashes.is_empty() {
@@ -558,10 +692,20 @@ pub fn register(
         "slot_id": slot_id,
         "start": local(slot_start.fixed_offset()),
     });
-    Ok(guarded_write(c, "register_event", event_id, reason, dry_run, plan, Method::POST, &path))
+    Ok(guarded_write(c, gate, "register_event", event_id, reason, dry_run, plan, Method::POST, &path))
 }
 
-pub fn unregister(c: &mut Client, event_id: i64, reason: &str, dry_run: bool) -> Result<ActionResult, String> {
+pub fn unregister(c: &Client, event_id: i64, reason: &str, dry_run: bool) -> Result<ActionResult, String> {
+    unregister_with(c, &Gate::from_env(), event_id, reason, dry_run)
+}
+
+pub(crate) fn unregister_with(
+    c: &Client,
+    gate: &Gate,
+    event_id: i64,
+    reason: &str,
+    dry_run: bool,
+) -> Result<ActionResult, String> {
     let Some(ev) = find_event(c, event_id)? else {
         return Ok(ActionResult::fail("Event not found in my planning"));
     };
@@ -580,7 +724,7 @@ pub fn unregister(c: &mut Client, event_id: i64, reason: &str, dry_run: bool) ->
         );
         let mine = slots
             .iter()
-            .find(|s| slot_view(s, &login).map(|v| v.mine).unwrap_or(false));
+            .find(|s| slot_view(s, &login, &HashSet::new()).map(|v| v.mine).unwrap_or(false));
         let Some(mine) = mine else {
             return Ok(ActionResult::fail("I have no slot on this event."));
         };
@@ -597,5 +741,8 @@ pub fn unregister(c: &mut Client, event_id: i64, reason: &str, dry_run: bool) ->
         }
     }
     let plan = json!({ "unregister": str_field(&ev, "fullTitle"), "event_id": event_id });
-    Ok(guarded_write(c, "unregister_event", event_id, reason, dry_run, plan, Method::DELETE, &path))
+    Ok(guarded_write(c, gate, "unregister_event", event_id, reason, dry_run, plan, Method::DELETE, &path))
 }
+
+#[cfg(test)]
+mod tests;

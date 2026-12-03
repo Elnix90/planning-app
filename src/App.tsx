@@ -5,7 +5,8 @@ import { BottomNav, NAV, Sidebar, type Page } from "./components/Sidebar";
 import { Toast } from "./components/ui";
 import { api } from "./lib/api";
 import { addDays, mondayOf, upcomingMonday } from "./lib/format";
-import { applyTheme, loadPrefs, onSystemThemeChange, PrefsContext, savePrefs, THEMES, type Prefs } from "./lib/prefs";
+import { applyTheme, loadPrefs, PrefsContext, savePrefs, THEMES, type Prefs } from "./lib/prefs";
+import { colorFor, PeopleContext, sameName, useFollowed, type People } from "./lib/followed";
 import type { Profile, Settings as Rules } from "./lib/types";
 import { useWatcher } from "./lib/watcher";
 import { Inbox } from "./pages/Inbox";
@@ -25,6 +26,12 @@ export default function App() {
   const [writes, setWrites] = useState(false);
   const [version, setVersion] = useState(0);
   const [openId, setOpenId] = useState<number | null>(null);
+  /** The open activity came from "S'inscrire" in Propositions: its sheet starts the check by itself. */
+  const [startRegister, setStartRegister] = useState(false);
+  const openEvent = useCallback((id: number | null, register = false) => {
+    setOpenId(id);
+    setStartRegister(register);
+  }, []);
   const [toast, setToast] = useState<string | null>(null);
   const [weekStart, setWeekStart] = useState(() => upcomingMonday());
   const [span, setSpan] = useState(7);
@@ -42,7 +49,6 @@ export default function App() {
 
   useEffect(() => {
     applyTheme(prefs);
-    return onSystemThemeChange(() => applyTheme(prefs));
   }, [prefs]);
 
   useEffect(() => {
@@ -60,9 +66,59 @@ export default function App() {
     window.setTimeout(() => setToast((t) => (t === text ? null : t)), 4000);
   }, []);
 
-  const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  // Every refresh (Ctrl R, timer, after a registration or a rules change) wants fresh data:
+  // drop the backend's 30 s read cache first, then let every page reload.
+  const refresh = useCallback(() => {
+    api
+      .clearCache()
+      .catch(() => {})
+      .finally(() => setVersion((v) => v + 1));
+  }, []);
 
   const upcoming = useWatcher({ prefs, version, toast: notify });
+
+  // People you follow: their colours, follow / unfollow from anywhere, and the week filtered on one of them.
+  const [focusPerson, setFocusPerson] = useState<string | null>(null);
+  const followedList = useMemo(() => rules?.people ?? [], [rules]);
+  const upcomingFollowed = useFollowed(
+    upcoming.map((i) => i.event.id),
+    version,
+  );
+  const friends = useMemo(
+    () =>
+      followedList.map((name) => ({
+        name,
+        count: upcoming.filter((i) => upcomingFollowed[i.event.id]?.some((n) => sameName(n, name))).length,
+      })),
+    [followedList, upcoming, upcomingFollowed],
+  );
+  const people = useMemo<People>(() => {
+    const save = async (list: string[], message: string) => {
+      if (!rules) return;
+      const next = { ...rules, people: list };
+      try {
+        await api.saveSettings(next);
+        setRules(next);
+        notify(message);
+        refresh();
+      } catch (e) {
+        notify(`Règles non enregistrées : ${String(e)}`);
+      }
+    };
+    return {
+      followed: followedList,
+      colorOf: (name) => colorFor(name, followedList),
+      isFollowed: (name) => followedList.some((f) => sameName(f, name)),
+      follow: (name) => save([...followedList, name], `Tu suis maintenant ${name}`),
+      unfollow: (name) => save(followedList.filter((f) => !sameName(f, name)), `Tu ne suis plus ${name}`),
+      focus: (name) => {
+        setFocusPerson((f) => (f && sameName(f, name) && page === "week" ? null : name));
+        openEvent(null);
+        setPage("week");
+      },
+      focused: page === "week" ? focusPerson : null,
+    };
+  }, [rules, followedList, notify, refresh, page, focusPerson, openEvent]);
 
   // Automatic refresh (pages + change detection).
   useEffect(() => {
@@ -135,6 +191,7 @@ export default function App() {
 
   return (
     <PrefsContext.Provider value={{ prefs, setPrefs }}>
+      <PeopleContext.Provider value={people}>
       <div className="flex h-full">
         <Sidebar
           page={page}
@@ -145,6 +202,7 @@ export default function App() {
           writes={writes}
           onRefresh={refresh}
           onSearch={() => setOverlay("palette")}
+          friends={friends}
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
@@ -164,22 +222,26 @@ export default function App() {
             {page === "week" ? (
               <Week
                 settings={rules}
+                myCursus={profile?.cursus ?? null}
                 version={version}
                 start={weekStart}
                 onStart={setWeekStart}
                 span={span}
                 onSpan={setSpan}
-                onOpen={setOpenId}
+                onOpen={openEvent}
+                focusPerson={focusPerson}
+                onFocusPerson={setFocusPerson}
               />
             ) : (
               <div className="mx-auto max-w-3xl px-4 py-6 sm:px-5 lg:px-8 lg:py-8">
                 {page === "inbox" && (
-                  <Inbox writes={writes} version={version} notify={notify} onOpen={setOpenId} onChanged={refresh} />
+                  <Inbox writes={writes} version={version} notify={notify} onOpen={openEvent} onChanged={refresh} upcoming={upcoming} />
                 )}
                 {page === "modules" && <Modules settings={rules} version={version} />}
                 {page === "rules" && (
                   <RulesPage
                     settings={rules}
+                    myCursus={profile?.cursus ?? null}
                     notify={notify}
                     onSaved={(s) => {
                       setRules(s);
@@ -197,19 +259,23 @@ export default function App() {
 
         {openId !== null && (
           <EventDialog
+            key={openId}
             eventId={openId}
+            version={version}
             writes={writes}
-            onClose={() => setOpenId(null)}
+            startRegister={startRegister}
+            onClose={() => openEvent(null)}
             onChanged={refresh}
             notify={notify}
           />
         )}
         {overlay === "palette" && (
-          <Palette commands={commands} items={upcoming} onOpenEvent={setOpenId} onClose={() => setOverlay(null)} />
+          <Palette commands={commands} items={upcoming} onOpenEvent={(id) => openEvent(id)} onClose={() => setOverlay(null)} />
         )}
         {overlay === "help" && <ShortcutsHelp onClose={() => setOverlay(null)} />}
         {toast && <Toast text={toast} />}
       </div>
+      </PeopleContext.Provider>
     </PrefsContext.Provider>
   );
 }

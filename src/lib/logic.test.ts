@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { frenchError } from "./errors";
+import { colorFor, firstName, initials, sameName, withPeople } from "./followed";
 import { addDays, isoWeek, minutesOf, rangeLabel, upcomingMonday, ymd } from "./format";
 import { layoutDay } from "./layout";
+import { periodOf } from "./period";
+import { knownTheme, THEMES } from "./prefs";
+import { parsePromotion, promotionLabel } from "./promotions";
 import { fold, matchesAll } from "./text";
 import type { EventView, WeekItem } from "./types";
-import { diffPlanning } from "./watcher";
+import { diffPlanning, dueReminders, target } from "./watcher";
 
 const item = (id: number, start: string, end: string): WeekItem => ({
   event: {
@@ -98,6 +102,17 @@ describe("frenchError", () => {
     );
   });
 
+  it("explains slots that fill in order, from the dry run or from the API", () => {
+    expect(frenchError("Slots fill in order: pick a slot of the current block (2026-11-13T10:00+01:00).")).toBe(
+      "Les créneaux se remplissent dans l'ordre : choisis-en un de 10:00, les suivants ouvriront ensuite.",
+    );
+    expect(
+      frenchError(
+        'HTTP 409: {"message":"You must fill the current slot block before registering for a later one","error":"Conflict","statusCode":409}',
+      ),
+    ).toBe("Les créneaux se remplissent dans l'ordre : choisis-en un du premier horaire encore libre.");
+  });
+
   it("explains network and session problems", () => {
     expect(frenchError(new Error("error sending request for url"))).toMatch(/connexion/);
     expect(frenchError("HTTP 401: Unauthorized")).toMatch(/epiplan login/);
@@ -105,5 +120,133 @@ describe("frenchError", () => {
 
   it("keeps unknown messages as they are", () => {
     expect(frenchError("Cette activité n'est pas dans ton planning.")).toBe("Cette activité n'est pas dans ton planning.");
+  });
+});
+
+describe("followed people", () => {
+  it("builds initials and short names", () => {
+    expect(initials("Efe Can Basaran")).toBe("EB");
+    expect(initials("Sovann DUFRESNE")).toBe("SD");
+    expect(initials("Cher")).toBe("C");
+    expect(firstName("Anastasija POTAPOVA")).toBe("Anastasija");
+  });
+
+  it("writes who is there in French", () => {
+    expect(withPeople(["Efe Can Basaran"])).toBe("avec Efe");
+    expect(withPeople(["Efe Can Basaran", "Matteo Correges"])).toBe("avec Efe et Matteo");
+    expect(withPeople(["A B", "C D", "E F", "G H", "I J"])).toBe("avec A, C et 3 autres");
+  });
+});
+
+describe("people colours and names", () => {
+  it("recognises a name whatever the order, case or accents", () => {
+    expect(sameName("Sovann DUFRESNE", "dufresne sovann")).toBe(true);
+    expect(sameName("Anastasija POTAPOVA", "Anastásija Potapova")).toBe(true);
+    expect(sameName("Sovann Dufresne", "Sovann Martin")).toBe(false);
+    expect(sameName("", "")).toBe(false);
+  });
+
+  it("gives the first eight followed people eight different colours, stable across spellings", () => {
+    const followed = ["A a", "B b", "C c", "D d", "E e", "F f", "G g", "H h"];
+    expect(new Set(followed.map((n) => colorFor(n, followed))).size).toBe(8);
+    expect(colorFor("Bb B".replace("Bb", "b"), followed)).toBe(colorFor("B b", followed));
+  });
+});
+
+describe("reminders", () => {
+  // 12:00–16:00 activity, my slot 15:12–15:30.
+  const ev = { ...item(7, "12:00", "16:00").event, usesSlots: true, slotsCount: 2 };
+  const slots = [
+    { id: 1, start: "2026-11-02T14:50+01:00", end: "2026-11-02T15:10+01:00", taken: true, mine: false, locked: false },
+    { id: 2, start: "2026-11-02T15:12+01:00", end: "2026-11-02T15:30+01:00", taken: true, mine: true, locked: false },
+  ];
+  const at = (h: string) => Date.parse(`2026-11-02T${h}+01:00`);
+
+  it("uses my slot, not the activity", () => {
+    expect(target(ev, slots)).toMatchObject({ start: slots[1].start, end: slots[1].end, slot: true });
+  });
+
+  it("skips a slot activity whose slots are not loaded", () => {
+    expect(target(ev, undefined)).toBeNull();
+  });
+
+  it("warns at 15:07 for a 15:12 slot, not at 11:55", () => {
+    const t = [target(ev, slots)!];
+    expect(dueReminders(t, [0, 5], at("11:55:00"), [])).toEqual([]);
+    expect(dueReminders(t, [0, 5], at("15:06:00"), [])).toEqual([]);
+    const due = dueReminders(t, [0, 5], at("15:07:00"), []);
+    expect(due).toHaveLength(1);
+    expect(due[0]).toMatchObject({ minutes: 5, leave: true });
+    expect(dueReminders(t, [0, 5], at("15:08:00"), due[0].keys)).toEqual([]);
+  });
+
+  it("sends one notification when both reminders are due at once", () => {
+    const t = [target(ev, slots)!];
+    const early = dueReminders(t, [30, 5], at("14:45:00"), []);
+    expect(early[0]).toMatchObject({ leave: false, minutes: 27 });
+    const late = dueReminders(t, [30, 5], at("15:09:00"), early[0].keys);
+    expect(late).toHaveLength(1);
+    expect(late[0].leave).toBe(true);
+    // Opened at 15:10 with nothing sent: one "leave" notification marks both done.
+    const both = dueReminders(t, [30, 5], at("15:10:00"), []);
+    expect(both).toHaveLength(1);
+    expect(both[0].keys).toHaveLength(2);
+  });
+});
+
+describe("periods", () => {
+  const monday = (y: number, m: number, d: number) => new Date(y, m - 1, d);
+
+  it("shows the week from its Monday", () => {
+    const p = periodOf(monday(2026, 11, 16), 7, false);
+    expect([ymd(p.from), p.days, p.view]).toEqual(["2026-11-16", 7, "week"]);
+    expect(ymd(p.step(1))).toBe("2026-11-23");
+  });
+
+  it("loads the whole grid of the month, including the days of the months around it", () => {
+    // Week of Mon 26 Oct 2026 holds Sun 1 Nov: that is November.
+    const p = periodOf(monday(2026, 10, 26), 30, false);
+    expect([p.label, ymd(p.from), p.days, p.view]).toEqual(["Novembre 2026", "2026-10-26", 42, "month"]);
+    expect(ymd(addDays(p.from, p.days))).toBe("2026-12-07"); // past Mon 30 Nov – Sun 6 Dec
+  });
+
+  it("moves month by month, even when the 1st is a Sunday", () => {
+    const nov = periodOf(monday(2026, 11, 16), 30, false);
+    expect(periodOf(nov.step(1), 30, false).label).toBe("Décembre 2026");
+    expect(periodOf(nov.step(-1), 30, false).label).toBe("Octobre 2026");
+    expect(periodOf(periodOf(nov.step(-1), 30, false).step(-1), 30, false).label).toBe("Septembre 2026");
+  });
+
+  it("uses the list on a phone and for the other lengths", () => {
+    expect(periodOf(monday(2026, 11, 16), 7, true).view).toBe("list");
+    expect(periodOf(monday(2026, 11, 16), 14, false).view).toBe("list");
+    expect(periodOf(monday(2026, 11, 16), 30, true).view).toBe("list");
+  });
+});
+
+describe("themes", () => {
+  it("falls back to Tokyo Night for a saved theme that no longer exists", () => {
+    expect(knownTheme("kanagawa")).toBe("kanagawa");
+    for (const gone of ["clair", "latte", "day", "system", undefined, 42]) expect(knownTheme(gone)).toBe("night");
+  });
+
+  it("offers dark themes only", () => {
+    expect(THEMES.length).toBe(13);
+    expect(new Set(THEMES.map((t) => t.id)).size).toBe(THEMES.length);
+  });
+});
+
+describe("promotions", () => {
+  it("reads a year of my cursus or a full cursus:year pair", () => {
+    expect(parsePromotion("2029", "PGE")).toBe("PGE:2029");
+    expect(parsePromotion(" MSC:2027 ", "PGE")).toBe("MSC:2027");
+    expect(parsePromotion("2029", null)).toBeNull(); // my cursus not known yet
+    expect(parsePromotion("29", "PGE")).toBeNull();
+    expect(parsePromotion("PGE:2029&student=x", "PGE")).toBeNull();
+  });
+
+  it("names them shortly", () => {
+    expect(promotionLabel("PGE:2029", "PGE")).toBe("Promotion 2029");
+    expect(promotionLabel("MSC:2027", "PGE")).toBe("MSC 2027");
   });
 });

@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { moduleColor } from "../lib/colors";
+import { initials, usePeople, withPeople } from "../lib/followed";
+import { longDay, ymd } from "../lib/format";
 
 type ButtonProps = {
   children: ReactNode;
@@ -94,6 +96,23 @@ export function Empty({ title, text }: { title: string; text?: string }) {
       <p className="font-medium text-fg">{title}</p>
       {text && <p className="mx-auto mt-1 max-w-sm text-[13px] text-muted">{text}</p>}
     </div>
+  );
+}
+
+/** "aujourd'hui à 14:32", "lundi 2 novembre à 18:05" */
+export function savedLabel(at: number, now = new Date()) {
+  const d = new Date(at);
+  const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return ymd(d) === ymd(now) ? `aujourd'hui à ${time}` : `${longDay(`${ymd(d)}T12:00`).toLowerCase()} à ${time}`;
+}
+
+/** Shown above data that could not be refreshed (offline, session expired): what you see and why. */
+export function StaleNotice({ error, savedAt }: { error?: string; savedAt?: number }) {
+  if (!error) return null;
+  return (
+    <p role="status" className="my-3 rounded-md border border-line-strong bg-card px-3 py-2 text-[13px] text-muted sm:mx-5 lg:mx-8">
+      <span className="font-medium text-fg">Pas à jour{savedAt ? ` (chargé ${savedLabel(savedAt)})` : ""}.</span> {error}
+    </p>
   );
 }
 
@@ -274,5 +293,53 @@ export function Kbd({ children }: { children: ReactNode }) {
     <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-line-strong bg-bg px-1 font-sans text-[11px] text-muted">
       {children}
     </kbd>
+  );
+}
+
+/** A person's initials on their own colour (the same everywhere in the app). */
+export function Avatar({ name, size = 18, ring = true }: { name: string; size?: number; ring?: boolean }) {
+  const { colorOf } = usePeople();
+  return (
+    <span
+      aria-hidden
+      className={`grid shrink-0 place-items-center rounded-full font-semibold text-bg-deep ${ring ? "border-[1.5px] border-card" : ""}`}
+      style={{ width: size, height: size, fontSize: Math.max(8, Math.round(size * 0.42)), background: colorOf(name) }}
+    >
+      {initials(name)}
+    </span>
+  );
+}
+
+/** Overlapping avatars of followed people; full names in the tooltip and for screen readers. */
+export function Faces({ names, max = 3, size = 18 }: { names: string[]; max?: number; size?: number }) {
+  if (names.length === 0) return null;
+  const shown = names.slice(0, max);
+  const rest = names.length - shown.length;
+  return (
+    <span className="inline-flex shrink-0 items-center -space-x-1.5" title={names.join(", ")} aria-label={`Avec ${names.join(", ")}`}>
+      {shown.map((n) => (
+        <Avatar key={n} name={n} size={size} />
+      ))}
+      {rest > 0 && (
+        <span
+          aria-hidden
+          className="grid shrink-0 place-items-center rounded-full border-[1.5px] border-card bg-line-strong font-semibold text-fg"
+          style={{ width: size, height: size, fontSize: Math.max(8, Math.round(size * 0.42)) }}
+        >
+          +{rest}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Avatars + first names: "(LM)(HB) Lina et Hugo". */
+export function PeopleLine({ names, max = 3, size = 18, className = "" }: { names: string[]; max?: number; size?: number; className?: string }) {
+  if (names.length === 0) return null;
+  return (
+    <span className={`inline-flex min-w-0 items-center gap-1.5 ${className}`}>
+      <Faces names={names} max={max} size={size} />
+      <span className="truncate">{withPeople(names).replace(/^avec /, "")}</span>
+    </span>
   );
 }

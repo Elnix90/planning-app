@@ -1,33 +1,38 @@
 import { useState, type KeyboardEvent } from "react";
 import { api } from "../lib/api";
+import { sameName } from "../lib/followed";
+import { parsePromotion, promotionLabel } from "../lib/promotions";
 import type { Settings } from "../lib/types";
-import { Button, FieldRow, PageHeader, Section, Switch } from "../components/ui";
+import { Avatar, Button, FieldRow, PageHeader, Section, Switch } from "../components/ui";
 
 type Props = {
   settings: Settings;
+  /** My cursus code, for "2029" typed in the promotions. */
+  myCursus: string | null;
   notify: (text: string) => void;
   onSaved: (s: Settings) => void;
 };
 
 const LISTS = [
   { key: "always", title: "Toujours proposer", hint: "Les activités dont le titre contient un de ces mots passent en tête.", placeholder: "Mot-clé, puis Entrée" },
-  { key: "people", title: "Personnes à suivre", hint: "Les activités où apparaît le nom complet de ces personnes sont proposées. Insensible à la casse et aux accents.", placeholder: "Nom complet, puis Entrée" },
+  { key: "people", title: "Personnes à suivre", hint: "Les activités ouvertes où ces personnes sont inscrites te sont proposées et ressortent dans Semaine. Écris le prénom et le nom comme sur l'intranet, majuscules et accents sans importance.", placeholder: "Nom complet, puis Entrée" },
   { key: "never", title: "Ne jamais proposer", hint: "Ces activités sont masquées dans Semaine quand « Masquer ce que mes règles excluent » est coché, et jamais proposées.", placeholder: "Mot-clé, puis Entrée" },
 ] as const;
 
 type ListKey = (typeof LISTS)[number]["key"];
 
-function Chips({ words, tone, onRemove }: { words: string[]; tone: "accent" | "red"; onRemove: (w: string) => void }) {
+function Chips({ words, tone, onRemove, avatars }: { words: string[]; tone: "accent" | "red"; onRemove: (w: string) => void; avatars?: boolean }) {
   if (words.length === 0) return <p className="text-[13px] text-faint">Aucun pour l'instant.</p>;
   return (
     <div className="flex flex-wrap gap-2">
       {words.map((w) => (
         <span
           key={w}
-          className={`inline-flex h-7 items-center gap-1.5 rounded-md border pr-1 pl-2.5 text-[13px] ${
+          className={`inline-flex h-7 items-center gap-1.5 rounded-md border pr-1 text-[13px] ${avatars ? "pl-1" : "pl-2.5"} ${
             tone === "accent" ? "border-accent/40 bg-accent/10 text-fg" : "border-red/40 bg-red/10 text-fg"
           }`}
         >
+          {avatars && <Avatar name={w} size={20} ring={false} />}
           {w}
           <button type="button" onClick={() => onRemove(w)} className="grid size-5 place-items-center rounded text-faint hover:bg-line hover:text-fg" aria-label={`Retirer ${w}`}>
             ✕
@@ -62,23 +67,51 @@ function NumberField({ label, value, min, max, onChange }: { label: string; valu
   );
 }
 
-export function Rules({ settings, notify, onSaved }: Props) {
+export function Rules({ settings, myCursus, notify, onSaved }: Props) {
   const [draft, setDraft] = useState<Settings>(settings);
   const [input, setInput] = useState<Partial<Record<ListKey, string>>>({});
   const [saving, setSaving] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+
+  const addPromotion = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || !promoInput.trim()) return;
+    const pair = parsePromotion(promoInput, myCursus);
+    if (!pair) {
+      notify("Écris l'année de la promotion (2029), ou cursus:année (MSC:2027).");
+      return;
+    }
+    const list = draft.promotions ?? [];
+    if (!list.includes(pair)) patch({ promotions: [...list, pair] });
+    setPromoInput("");
+  };
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings);
 
   const patch = (p: Partial<Settings>) => setDraft((d) => ({ ...d, ...p }));
 
   const add = (key: ListKey) => (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
-    const word = (input[key] ?? "").trim().toLowerCase();
-    if (word && !draft[key].includes(word)) patch({ [key]: [...draft[key], word] } as Partial<Settings>);
+    const raw = (input[key] ?? "").trim().replace(/\s+/g, " ");
+    // Names keep their spelling ("Sovann DUFRESNE"); keywords are stored in lower case.
+    const word = key === "people" ? raw : raw.toLowerCase();
+    const exists = draft[key].some((w) => (key === "people" ? sameName(w, word) : w === word));
+    if (word && !exists) patch({ [key]: [...draft[key], word] } as Partial<Settings>);
     setInput((i) => ({ ...i, [key]: "" }));
   };
 
   const remove = (key: ListKey, word: string) =>
-    patch({ [key]: draft[key].filter((w) => w !== word) } as Partial<Settings>);
+    patch({
+      [key]: draft[key].filter((w) => w !== word),
+      // Someone no longer followed loses their shown schedule too.
+      ...(key === "people" ? { schedules: (draft.schedules ?? []).filter((w) => !sameName(w, word)) } : {}),
+    } as Partial<Settings>);
+
+  const showsSchedule = (name: string) => (draft.schedules ?? []).some((w) => sameName(w, name));
+  const setSchedule = (name: string, on: boolean) =>
+    patch({
+      schedules: on
+        ? [...(draft.schedules ?? []), name]
+        : (draft.schedules ?? []).filter((w) => !sameName(w, name)),
+    });
 
   const save = async () => {
     setSaving(true);
@@ -102,6 +135,7 @@ export function Rules({ settings, notify, onSaved }: Props) {
             <Chips
               words={draft[list.key]}
               tone={list.key === "never" ? "red" : "accent"}
+              avatars={list.key === "people"}
               onRemove={(w) => remove(list.key, w)}
             />
             <input
@@ -114,6 +148,55 @@ export function Rules({ settings, notify, onSaved }: Props) {
           </div>
         </Section>
       ))}
+
+      <Section
+        title="Emplois du temps visibles"
+        hint="Choisis les personnes suivies dont tu veux voir le planning dans Semaine. Il est reconstitué à partir des listes d'inscrits : seulement les activités de ton cursus et semestre, l'intranet refuse les autres. Reste dans l'app, n'est pas écrit dans rules.md."
+      >
+        {draft.people.length === 0 ? (
+          <p className="px-4 py-3 text-[13px] text-faint">Ajoute d'abord des personnes à suivre.</p>
+        ) : (
+          draft.people.map((name) => (
+            <FieldRow key={name} label={name}>
+              <Switch label={`Voir l'emploi du temps de ${name}`} checked={showsSchedule(name)} onChange={(v) => setSchedule(name, v)} />
+            </FieldRow>
+          ))
+        )}
+      </Section>
+
+      <Section
+        title="Promotions suivies"
+        hint="Leur planning s'affiche dans Semaine : toutes les activités des modules de cette promotion. L'intranet ne dit pas qui y est inscrit hors de ton cursus."
+      >
+        <div className="space-y-3 px-4 py-3">
+          {(draft.promotions ?? []).length === 0 ? (
+            <p className="text-[13px] text-faint">Aucune pour l'instant.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {(draft.promotions ?? []).map((p) => (
+                <span key={p} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 pr-1 pl-2.5 text-[13px] text-fg">
+                  {promotionLabel(p, myCursus)}
+                  <button
+                    type="button"
+                    onClick={() => patch({ promotions: (draft.promotions ?? []).filter((x) => x !== p) })}
+                    className="grid size-5 place-items-center rounded text-faint hover:bg-line hover:text-fg"
+                    aria-label={`Retirer ${promotionLabel(p, myCursus)}`}
+                  >
+                    ✕
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <input
+            value={promoInput}
+            onChange={(e) => setPromoInput(e.target.value)}
+            onKeyDown={addPromotion}
+            placeholder="Année de promotion (2029), puis Entrée"
+            className="h-8 w-full rounded-md border border-line bg-bg px-3 text-[13px] text-fg outline-none focus:border-accent"
+          />
+        </div>
+      </Section>
 
       <Section title="Horaires et week-end">
         <Toggle label="Pas le week-end" checked={draft.noWeekends} onChange={(v) => patch({ noWeekends: v })} />

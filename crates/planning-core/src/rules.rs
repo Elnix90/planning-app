@@ -17,6 +17,13 @@ pub struct Settings {
     pub max_optional_per_day: usize,
     pub avoid_overlaps: bool,
     pub alert_days: i64,
+    /// Followed people whose schedule can be shown in Semaine. Desktop app only: never written
+    /// to rules.md, so the /planning agent does not get it.
+    #[serde(default)]
+    pub schedules: Vec<String>,
+    /// Promotions whose planning can be shown in Semaine, as "cursusCode:promotion".
+    #[serde(default)]
+    pub promotions: Vec<String>,
 }
 
 impl Default for Settings {
@@ -31,6 +38,8 @@ impl Default for Settings {
             max_optional_per_day: 2,
             avoid_overlaps: true,
             alert_days: 7,
+            schedules: vec![],
+            promotions: vec![],
         }
     }
 }
@@ -39,6 +48,39 @@ impl Default for Settings {
 pub fn fold(text: &str) -> String {
     let plain: String = text.nfkd().filter(|c| !is_combining_mark(*c)).collect();
     plain.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Same person whatever the order of the words, the case or the accents.
+pub fn same_name(a: &str, b: &str) -> bool {
+    let words = |s: &str| {
+        let mut w: Vec<String> = fold(s).split(' ').map(str::to_owned).collect();
+        w.sort();
+        w
+    };
+    !fold(a).is_empty() && words(a) == words(b)
+}
+
+/// The schedule of `name` may be rebuilt only for someone both followed and ticked in the rules.
+pub fn schedule_allowed(s: &Settings, name: &str) -> bool {
+    s.people.iter().any(|p| same_name(p, name)) && s.schedules.iter().any(|p| same_name(p, name))
+}
+
+/// "cursusCode:promotion", e.g. "PGE:2029": what the `promotions` filter of `/events` takes.
+pub fn valid_promotion(p: &str) -> bool {
+    match p.split_once(':') {
+        Some((cursus, year)) => {
+            !cursus.is_empty()
+                && cursus.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                && year.len() == 4
+                && year.chars().all(|c| c.is_ascii_digit())
+        }
+        None => false,
+    }
+}
+
+/// A promotion's planning may be read only when it is listed in the rules.
+pub fn promotion_allowed(s: &Settings, p: &str) -> bool {
+    valid_promotion(p) && s.promotions.iter().any(|x| x == p)
 }
 
 fn found(title: &str, words: &[String]) -> Vec<String> {
@@ -165,8 +207,7 @@ mod tests {
 
     #[test]
     fn people_are_found_and_recommended() {
-        let mut s = Settings::default();
-        s.people = vec!["Sovann DUFRESNE".into(), "Efe Can Basaran".into()];
+        let s = Settings { people: vec!["Sovann DUFRESNE".into(), "Efe Can Basaran".into()], ..Default::default() };
         let c = classify("Atelier avec sovann dufresne", at("2026-11-03T10:00:00+01:00"), &s);
         assert!(c.recommended);
         assert_eq!(c.people, vec!["Sovann DUFRESNE".to_string()]);
@@ -193,5 +234,56 @@ mod tests {
         assert!(md.starts_with("# Mes règles d'inscription"));
         assert!(md.contains("## Toujours proposer\n- Les activités dont le titre contient : kick-off, bootcamp."));
         assert!(md.contains("- Tout ce qui commence avant 09h00."));
+    }
+
+    #[test]
+    fn names_match_whatever_the_order_case_or_accents() {
+        assert!(same_name("Sovann DUFRESNE", "dufresne sovann"));
+        assert!(same_name("Anastásija Potapova", "POTAPOVA Anastasija"));
+        assert!(!same_name("Sovann Dufresne", "Sovann Martin"));
+        assert!(!same_name("", ""));
+    }
+
+    #[test]
+    fn a_schedule_needs_a_followed_and_ticked_person() {
+        let s = Settings {
+            people: vec!["Efe Can Basaran".into(), "Sovann DUFRESNE".into()],
+            schedules: vec!["Efe Can Basaran".into(), "Someone Unfollowed".into()],
+            ..Default::default()
+        };
+        assert!(schedule_allowed(&s, "basaran efe can"));
+        assert!(!schedule_allowed(&s, "Sovann Dufresne"), "followed but not ticked");
+        assert!(!schedule_allowed(&s, "Someone Unfollowed"), "ticked but no longer followed");
+    }
+
+    #[test]
+    fn rules_md_never_mentions_the_shown_schedules() {
+        let mut s = Settings { people: vec!["Efe Can Basaran".into()], ..Default::default() };
+        let before = render_rules_md(&s);
+        s.schedules = vec!["Efe Can Basaran".into()];
+        assert_eq!(render_rules_md(&s), before);
+    }
+
+    #[test]
+    fn older_settings_files_without_schedules_still_load() {
+        let s: Settings = serde_json::from_value(serde_json::json!({
+            "always": [], "people": [], "never": [], "noWeekends": true, "earliestHour": 9,
+            "latestHour": 24, "maxOptionalPerDay": 2, "avoidOverlaps": true, "alertDays": 7
+        }))
+        .unwrap();
+        assert!(s.schedules.is_empty());
+    }
+
+    #[test]
+    fn promotions_are_cursus_and_year() {
+        assert!(valid_promotion("PGE:2029"));
+        assert!(valid_promotion("msc-pro:2027"));
+        assert!(!valid_promotion("PGE"));
+        assert!(!valid_promotion("PGE:29"));
+        assert!(!valid_promotion("PGE:2029&student=x"));
+        assert!(!valid_promotion(":2029"));
+        let s = Settings { promotions: vec!["PGE:2029".into()], ..Default::default() };
+        assert!(promotion_allowed(&s, "PGE:2029"));
+        assert!(!promotion_allowed(&s, "PGE:2030"), "not listed in the rules");
     }
 }

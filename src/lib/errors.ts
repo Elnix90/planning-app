@@ -11,6 +11,14 @@ const RULES: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/pick a slot first/i, () => "Choisis d'abord un créneau."],
   [/has no slots/i, () => "Cette activité n'a pas de créneau."],
   [/Already registered/i, () => "Tu es déjà inscrit."],
+  [
+    /Slots fill in order.*?\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/i,
+    (m) => `Les créneaux se remplissent dans l'ordre : choisis-en un de ${m[1]}, les suivants ouvriront ensuite.`,
+  ],
+  [
+    /Slots fill in order|fill the current slot block/i,
+    () => "Les créneaux se remplissent dans l'ordre : choisis-en un du premier horaire encore libre.",
+  ],
   [/Slot does not exist or is taken/i, () => "Ce créneau vient d'être pris. Choisis-en un autre."],
   [/Overlaps with my events/i, () => "Chevauche une activité où tu es déjà inscrit."],
   [/Unregistration window closed/i, () => "Il est trop tard pour se désinscrire de cette activité."],

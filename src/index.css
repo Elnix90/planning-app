@@ -86,58 +86,274 @@
   --mod-x: #81a1c1;
 }
 
-:root[data-theme="day"] {
-  color-scheme: light;
-  --color-bg: #e1e2e7;
-  --color-bg-deep: #d0d5e3;
-  --color-card: #eceef3;
-  --color-line: #c4c8da;
-  --color-line-strong: #a8aecb;
-  --color-fg: #3256ab;
-  --color-muted: #4a5887;
-  --color-faint: #51597c;
-  --color-accent: #7113f1;
-  --color-blue: #1358b1;
-  --color-green: #47632d;
-  --color-yellow: #705730;
-  --color-red: #b60a38;
-  --mod-cpe: #2e7de9;
-  --mod-mul: #118c74;
-  --mod-mat: #8c6c3e;
-  --mod-psu: #587539;
-  --mod-cus: #007197;
-  --mod-inn: #9854f1;
-  --mod-adm: #6172b0;
-  --mod-pro: #b15c00;
-  --mod-eng: #188092;
-  --mod-x: #2e7de9;
+:root[data-theme="gruvbox"] {
+  color-scheme: dark;
+  --color-bg: #282828;
+  --color-bg-deep: #1d2021;
+  --color-card: #32302f;
+  --color-line: #3c3836;
+  --color-line-strong: #504945;
+  --color-fg: #ebdbb2;
+  --color-muted: #d5c4a1;
+  --color-faint: #a89984;
+  --color-accent: #d3869b;
+  --color-blue: #83a598;
+  --color-green: #b8bb26;
+  --color-yellow: #fabd2f;
+  --color-red: #fc6c5b;
+  --mod-cpe: #83a598;
+  --mod-mul: #8ec07c;
+  --mod-mat: #fabd2f;
+  --mod-psu: #b8bb26;
+  --mod-cus: #458588;
+  --mod-inn: #d3869b;
+  --mod-adm: #a89984;
+  --mod-pro: #fe8019;
+  --mod-eng: #689d6a;
+  --mod-x: #83a598;
 }
 
-:root[data-theme="latte"] {
-  color-scheme: light;
-  --color-bg: #eff1f5;
-  --color-bg-deep: #e6e9ef;
-  --color-card: #ffffff;
-  --color-line: #dce0e8;
-  --color-line-strong: #bcc0cc;
-  --color-fg: #4c4f69;
-  --color-muted: #5c5f77;
-  --color-faint: #63667a;
-  --color-accent: #8534ef;
-  --color-blue: #0a58f0;
-  --color-green: #2c7420;
-  --color-yellow: #8a5b0f;
-  --color-red: #cd0f38;
-  --mod-cpe: #1e66f5;
-  --mod-mul: #179299;
-  --mod-mat: #df8e1d;
-  --mod-psu: #40a02b;
-  --mod-cus: #04a5e5;
-  --mod-inn: #8839ef;
-  --mod-adm: #6c6f85;
-  --mod-pro: #fe640b;
-  --mod-eng: #209fb5;
-  --mod-x: #7287fd;
+:root[data-theme="dracula"] {
+  color-scheme: dark;
+  --color-bg: #282a36;
+  --color-bg-deep: #21222c;
+  --color-card: #2e303e;
+  --color-line: #343746;
+  --color-line-strong: #44475a;
+  --color-fg: #f8f8f2;
+  --color-muted: #e2e2dc;
+  --color-faint: #a5abc8;
+  --color-accent: #bd93f9;
+  --color-blue: #8be9fd;
+  --color-green: #50fa7b;
+  --color-yellow: #f1fa8c;
+  --color-red: #ff6e6e;
+  --mod-cpe: #bd93f9;
+  --mod-mul: #8be9fd;
+  --mod-mat: #f1fa8c;
+  --mod-psu: #50fa7b;
+  --mod-cus: #62d6e8;
+  --mod-inn: #ff79c6;
+  --mod-adm: #6272a4;
+  --mod-pro: #ffb86c;
+  --mod-eng: #9aedfe;
+  --mod-x: #bd93f9;
+}
+
+:root[data-theme="rosepine"] {
+  color-scheme: dark;
+  --color-bg: #191724;
+  --color-bg-deep: #121019;
+  --color-card: #1f1d2e;
+  --color-line: #26233a;
+  --color-line-strong: #403d52;
+  --color-fg: #e0def4;
+  --color-muted: #c7c4de;
+  --color-faint: #908caa;
+  --color-accent: #c4a7e7;
+  --color-blue: #9ccfd8;
+  --color-green: #95c7a3;
+  --color-yellow: #f6c177;
+  --color-red: #eb6f92;
+  --mod-cpe: #9ccfd8;
+  --mod-mul: #3e8fb0;
+  --mod-mat: #f6c177;
+  --mod-psu: #95c7a3;
+  --mod-cus: #56949f;
+  --mod-inn: #c4a7e7;
+  --mod-adm: #908caa;
+  --mod-pro: #ebbcba;
+  --mod-eng: #31748f;
+  --mod-x: #9ccfd8;
+}
+
+:root[data-theme="github-dark"] {
+  color-scheme: dark;
+  --color-bg: #0d1117;
+  --color-bg-deep: #010409;
+  --color-card: #161b22;
+  --color-line: #21262d;
+  --color-line-strong: #30363d;
+  --color-fg: #e6edf3;
+  --color-muted: #c9d1d9;
+  --color-faint: #8b949e;
+  --color-accent: #58a6ff;
+  --color-blue: #79c0ff;
+  --color-green: #3fb950;
+  --color-yellow: #d29922;
+  --color-red: #f85149;
+  --mod-cpe: #58a6ff;
+  --mod-mul: #39c5cf;
+  --mod-mat: #d29922;
+  --mod-psu: #3fb950;
+  --mod-cus: #79c0ff;
+  --mod-inn: #bc8cff;
+  --mod-adm: #8b949e;
+  --mod-pro: #f0883e;
+  --mod-eng: #56d4dd;
+  --mod-x: #58a6ff;
+}
+
+:root[data-theme="onedark"] {
+  color-scheme: dark;
+  --color-bg: #282c34;
+  --color-bg-deep: #21252b;
+  --color-card: #2c313a;
+  --color-line: #353b45;
+  --color-line-strong: #3e4451;
+  --color-fg: #abb2bf;
+  --color-muted: #9da5b4;
+  --color-faint: #939aa5;
+  --color-accent: #c87dde;
+  --color-blue: #61afef;
+  --color-green: #98c379;
+  --color-yellow: #e5c07b;
+  --color-red: #e37b83;
+  --mod-cpe: #61afef;
+  --mod-mul: #56b6c2;
+  --mod-mat: #e5c07b;
+  --mod-psu: #98c379;
+  --mod-cus: #4aa5f0;
+  --mod-inn: #c678dd;
+  --mod-adm: #828997;
+  --mod-pro: #d19a66;
+  --mod-eng: #2bbac5;
+  --mod-x: #61afef;
+}
+
+:root[data-theme="solarized-dark"] {
+  color-scheme: dark;
+  --color-bg: #002b36;
+  --color-bg-deep: #00212b;
+  --color-card: #073642;
+  --color-line: #0a4250;
+  --color-line-strong: #2c5560;
+  --color-fg: #eee8d5;
+  --color-muted: #93a1a1;
+  --color-faint: #8d9d9e;
+  --color-accent: #9296d3;
+  --color-blue: #4fa1db;
+  --color-green: #91a31a;
+  --color-yellow: #bc951a;
+  --color-red: #e87a78;
+  --mod-cpe: #268bd2;
+  --mod-mul: #2aa198;
+  --mod-mat: #b58900;
+  --mod-psu: #859900;
+  --mod-cus: #2aa198;
+  --mod-inn: #6c71c4;
+  --mod-adm: #839496;
+  --mod-pro: #cb4b16;
+  --mod-eng: #268bd2;
+  --mod-x: #6c71c4;
+}
+
+:root[data-theme="everforest"] {
+  color-scheme: dark;
+  --color-bg: #2d353b;
+  --color-bg-deep: #232a2e;
+  --color-card: #343f44;
+  --color-line: #3d484d;
+  --color-line-strong: #475258;
+  --color-fg: #d3c6aa;
+  --color-muted: #c4b9a0;
+  --color-faint: #a1aca4;
+  --color-accent: #d699b6;
+  --color-blue: #7fbbb3;
+  --color-green: #a7c080;
+  --color-yellow: #dbbc7f;
+  --color-red: #ea9193;
+  --mod-cpe: #7fbbb3;
+  --mod-mul: #83c092;
+  --mod-mat: #dbbc7f;
+  --mod-psu: #a7c080;
+  --mod-cus: #7fbbb3;
+  --mod-inn: #d699b6;
+  --mod-adm: #859289;
+  --mod-pro: #e69875;
+  --mod-eng: #83c092;
+  --mod-x: #7fbbb3;
+}
+
+:root[data-theme="kanagawa"] {
+  color-scheme: dark;
+  --color-bg: #1f1f28;
+  --color-bg-deep: #16161d;
+  --color-card: #2a2a37;
+  --color-line: #363646;
+  --color-line-strong: #54546d;
+  --color-fg: #dcd7ba;
+  --color-muted: #c8c093;
+  --color-faint: #a6a69c;
+  --color-accent: #9f8bbe;
+  --color-blue: #7e9cd8;
+  --color-green: #98bb6c;
+  --color-yellow: #e6c384;
+  --color-red: #e56e7b;
+  --mod-cpe: #7e9cd8;
+  --mod-mul: #7aa89f;
+  --mod-mat: #e6c384;
+  --mod-psu: #98bb6c;
+  --mod-cus: #7fb4ca;
+  --mod-inn: #957fb8;
+  --mod-adm: #727169;
+  --mod-pro: #ffa066;
+  --mod-eng: #6a9589;
+  --mod-x: #7e9cd8;
+}
+
+:root[data-theme="macchiato"] {
+  color-scheme: dark;
+  --color-bg: #24273a;
+  --color-bg-deep: #1e2030;
+  --color-card: #2a2e44;
+  --color-line: #363a4f;
+  --color-line-strong: #494d64;
+  --color-fg: #cad3f5;
+  --color-muted: #b8c0e0;
+  --color-faint: #a5adcb;
+  --color-accent: #c6a0f6;
+  --color-blue: #8aadf4;
+  --color-green: #a6da95;
+  --color-yellow: #eed49f;
+  --color-red: #ed8796;
+  --mod-cpe: #8aadf4;
+  --mod-mul: #8bd5ca;
+  --mod-mat: #eed49f;
+  --mod-psu: #a6da95;
+  --mod-cus: #91d7e3;
+  --mod-inn: #c6a0f6;
+  --mod-adm: #a5adcb;
+  --mod-pro: #f5a97f;
+  --mod-eng: #7dc4e4;
+  --mod-x: #b7bdf8;
+}
+
+:root[data-theme="monokai"] {
+  color-scheme: dark;
+  --color-bg: #2d2a2e;
+  --color-bg-deep: #221f22;
+  --color-card: #363337;
+  --color-line: #403e41;
+  --color-line-strong: #5b595c;
+  --color-fg: #fcfcfa;
+  --color-muted: #c1c0c0;
+  --color-faint: #9e9d9e;
+  --color-accent: #ab9df2;
+  --color-blue: #78dce8;
+  --color-green: #a9dc76;
+  --color-yellow: #ffd866;
+  --color-red: #ff6c90;
+  --mod-cpe: #78dce8;
+  --mod-mul: #5ad4e6;
+  --mod-mat: #ffd866;
+  --mod-psu: #a9dc76;
+  --mod-cus: #78dce8;
+  --mod-inn: #ab9df2;
+  --mod-adm: #939293;
+  --mod-pro: #fc9867;
+  --mod-eng: #5ad4e6;
+  --mod-x: #ab9df2;
 }
 
 html,
@@ -166,23 +382,22 @@ html[data-transparent="true"] body {
   background: color-mix(in srgb, var(--color-bg) 90%, transparent);
 }
 
-/* The one glow of the app: the main action (dark themes only). */
+/* The one glow of the app: the main action. */
 .btn-primary {
   box-shadow: 0 0 12px color-mix(in srgb, var(--color-accent) 28%, transparent);
-}
-:root[data-theme="day"] .btn-primary,
-:root[data-theme="latte"] .btn-primary {
-  box-shadow: none;
 }
 
 input::placeholder {
   color: var(--color-faint);
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  border-radius: 6px;
+/* In the base layer so utilities like outline-none can override it (dialog containers). */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
 }
 
 /* Proposals in the week grid: a dashed outline drawn in the module colour. */
@@ -211,4 +426,165 @@ input::placeholder {
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line-strong) transparent;
+}
+
+/* ───────────── Week and month grids (SVAR React Calendar) in the app's theme ───────────── */
+
+.ep-cal .wx-willow-theme {
+  --wx-font-family: var(--font-sans);
+  --wx-font-size: 13px;
+  --wx-font-size-sm: 12px;
+  --wx-font-size-hd: 13px;
+  --wx-background: var(--color-card);
+  --wx-background-alt: var(--color-bg);
+  --wx-background-hover: color-mix(in srgb, var(--color-line) 55%, transparent);
+  --wx-border: 1px solid var(--color-line);
+  --wx-border-color: var(--color-line);
+  --wx-calendar-grid-color: var(--color-line);
+  --wx-calendar-weekend-background: color-mix(in srgb, var(--color-bg) 55%, var(--color-card));
+  --wx-color-font: var(--color-fg);
+  --wx-color-font-alt: var(--color-faint);
+  --wx-color-primary: var(--color-accent);
+  --wx-color-primary-selected: color-mix(in srgb, var(--color-accent) 7%, transparent);
+  --wx-color-primary-font: var(--color-card);
+  --wx-color-secondary-hover: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  --wx-color-link: var(--color-accent);
+  --wx-color-danger: var(--color-red);
+  --wx-border-radius: 6px;
+  --wx-calendar-y-scale-width: 52px;
+  --wx-shadow-light: 0 1px 2px rgb(0 0 0 / 0.08);
+  height: 100%;
+  color: var(--color-fg);
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.ep-cal .wx-now-line {
+  background: var(--color-red);
+}
+.ep-cal .wx-now-dot {
+  background: var(--color-red);
+}
+
+/* SVAR paints every event in the primary colour: ours draw their own module colour. */
+.ep-cal .wx-box-event.ep-ev,
+.ep-cal .wx-bar-event.ep-ev {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-fg);
+}
+
+.ep-ev-body {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 6px 3px 8px;
+  overflow: hidden;
+  text-align: left;
+  color: var(--color-fg);
+  border-left: 3px solid var(--ev-color);
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+  container-type: size;
+  transition: box-shadow 0.15s;
+}
+.ep-ev-body:hover {
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.16);
+}
+.ep-ev-body.is-proposal {
+  border: 1px dashed var(--ev-color);
+  border-left: 3px solid var(--ev-color);
+}
+.ep-ev-body.is-inactive {
+  opacity: 0.6;
+}
+/* Followed people: an accent outline, except on proposals, which keep their dashed border. */
+.ep-ev-body.has-people:not(.is-proposal) {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+.ep-cal .ep-today {
+  background-color: color-mix(in srgb, var(--color-accent) 5%, transparent);
+}
+.ep-ev-title {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ep-ev-time {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ep-ev-people {
+  position: absolute;
+  right: 6px;
+  bottom: 3px;
+  left: 8px;
+  display: none;
+}
+.ep-ev-faces {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+}
+/* Tall blocks write the first names, short ones keep the faces, tiny ones drop the time. */
+@container (min-height: 64px) {
+  .ep-ev-people {
+    display: inline-flex;
+  }
+  .ep-ev-faces {
+    display: none;
+  }
+}
+@container (max-height: 38px) {
+  .ep-ev-time {
+    display: none;
+  }
+  .ep-ev-faces {
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+  }
+}
+
+/* Month view (and multi-day bars): one line per activity, time first. */
+.ep-ev-body[data-mode="grid"],
+.ep-ev-body[data-mode="bars"] {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  box-shadow: none;
+}
+.ep-ev-body[data-mode="grid"] .ep-ev-time,
+.ep-ev-body[data-mode="bars"] .ep-ev-time {
+  display: block;
+  flex-shrink: 0;
+}
+.ep-ev-body[data-mode="grid"] .ep-ev-people,
+.ep-ev-body[data-mode="bars"] .ep-ev-people {
+  display: none;
+}
+.ep-ev-body[data-mode="grid"] .ep-ev-faces,
+.ep-ev-body[data-mode="bars"] .ep-ev-faces {
+  position: static;
+  margin-left: auto;
+  transform: none;
+  order: -1;
+}
+/* In the month, the day number opens that week. */
+.ep-cal .wx-day-number {
+  cursor: pointer;
 }

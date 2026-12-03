@@ -1,13 +1,16 @@
 // Watches the next 4 weeks: notifies when the planning changes, when new proposals appear,
-// and reminds before each registered activity. State lives in localStorage so a restart
-// does not re-announce what was already seen.
+// and reminds before each registered activity, at my slot's time when it has slots.
+// State lives in localStorage so a restart does not re-announce what was already seen.
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { cached, peekCached } from "./cache";
 import { addDays, hm, longDay, ymd } from "./format";
 import { notify } from "./notify";
 import type { Prefs } from "./prefs";
-import type { EventView, WeekItem } from "./types";
+import type { EventDetail, EventView, SlotView, WeekItem } from "./types";
+
+const upcomingKey = (today: Date) => `upcoming:${ymd(today)}`;
 
 type Snap = Record<string, { title: string; start: string; end: string }>;
 
@@ -47,6 +50,54 @@ export function diffPlanning(before: Snap, after: Snap): { title: string; body: 
   return out;
 }
 
+/** The "leave now" reminder, on top of the one chosen in the settings. */
+export const LEAVE_MINUTES = 5;
+
+/** Slot details are fetched for activities ending within this many days (one call each). */
+const SLOT_DAYS = 2;
+
+/** What a reminder is about: the hours I actually go, not the whole activity. */
+export type Target = { id: number; title: string; module: string; start: string; end: string; slot: boolean };
+
+/**
+ * When I go to `ev`: my slot when it has slots (15:12–15:30 inside a 12:00–16:00 activity),
+ * else the activity itself. `null` for a slot activity whose slots are unknown: better no
+ * reminder than one at the wrong time.
+ */
+export function target(ev: EventView, slots?: SlotView[]): Target | null {
+  const base = { id: ev.id, title: ev.title, module: ev.module.code };
+  if (!ev.usesSlots) return { ...base, start: ev.start, end: ev.end, slot: false };
+  if (!slots) return null;
+  const mine = slots.find((s) => s.mine);
+  return mine
+    ? { ...base, start: mine.start, end: mine.end, slot: true }
+    : { ...base, start: ev.start, end: ev.end, slot: false };
+}
+
+export type Due = { target: Target; minutes: number; leave: boolean; keys: string[] };
+
+/**
+ * Reminders to send now. `leads` are minutes before the start (e.g. [30, 5]); each one fires
+ * once per target and start time. When several are due at once (app opened 3 min before),
+ * only one notification goes out, the closest, and all of them are marked done.
+ */
+export function dueReminders(targets: Target[], leads: number[], now: number, done: string[]): Due[] {
+  const out: Due[] = [];
+  const sorted = [...new Set(leads.filter((l) => l > 0))].sort((a, b) => a - b);
+  for (const t of targets) {
+    const left = (Date.parse(t.start) - now) / 60_000;
+    if (!(left > 0)) continue;
+    const keys = sorted
+      .filter((lead) => left <= lead)
+      .map((lead) => (lead === LEAVE_MINUTES ? `${t.id}@${t.start}#leave` : `${t.id}@${t.start}#${lead}`))
+      .filter((k) => !done.includes(k));
+    if (keys.length === 0) continue;
+    const leave = left <= LEAVE_MINUTES && sorted.includes(LEAVE_MINUTES);
+    out.push({ target: t, minutes: Math.max(1, Math.round(left)), leave, keys });
+  }
+  return out;
+}
+
 type Options = {
   prefs: Prefs;
   version: number;
@@ -55,8 +106,9 @@ type Options = {
 
 /** Runs in App for the whole session. Returns the activities of the next 4 weeks (for search). */
 export function useWatcher({ prefs, version, toast }: Options) {
-  const [items, setItems] = useState<WeekItem[]>([]);
-  const mineRef = useRef<EventView[]>([]);
+  // At launch: the 4 weeks saved last time (search, followed counts) until the first answer.
+  const [items, setItems] = useState<WeekItem[]>(() => peekCached<WeekItem[]>(upcomingKey(new Date())) ?? []);
+  const mineRef = useRef<Target[]>([]);
 
   const announce = (title: string, body: string) => {
     toast(`${title} : ${body.split("\n")[0]}`);
@@ -70,18 +122,32 @@ export function useWatcher({ prefs, version, toast }: Options) {
     const check = async () => {
       const today = new Date();
       try {
-        const week = await api.week(ymd(today), ymd(addDays(today, 28)));
+        const [from, to] = [ymd(today), ymd(addDays(today, 28))];
+        const week = await cached(upcomingKey(today), version, () => api.week(from, to));
         if (cancelled) return;
         setItems(week);
         const mine = week.filter((i) => i.event.registered).map((i) => i.event);
-        mineRef.current = mine;
+        // My slot for the next days' slot activities (same cache as the activity dialog).
+        const soon = Date.now() + SLOT_DAYS * 86_400_000;
+        const slots = await Promise.all(
+          mine.map((e) =>
+            e.usesSlots && Date.parse(e.end) > Date.now() && Date.parse(e.start) < soon
+              ? cached<EventDetail>(`event:${e.id}`, version, () => api.eventDetail(e.id))
+                  .then((d) => d.slots)
+                  .catch(() => undefined)
+              : Promise.resolve(undefined),
+          ),
+        );
+        if (cancelled) return;
+        mineRef.current = mine.map((e, i) => target(e, slots[i])).filter((t): t is Target => t !== null);
         const snap: Snap = Object.fromEntries(mine.map((e) => [e.id, { title: e.title, start: e.start, end: e.end }]));
         const before = read<Snap | null>(KEYS.snap, null);
         if (before && prefs.notifyChanges) diffPlanning(before, snap).forEach((c) => announce(c.title, c.body));
         write(KEYS.snap, snap);
 
         if (prefs.notifyProposals) {
-          const advice = await api.advice(ymd(today));
+          const day = ymd(today);
+          const advice = await cached(`advice:${day}`, version, () => api.advice(day));
           if (cancelled) return;
           const seen = read<number[] | null>(KEYS.seen, null);
           const ids = advice.picks.map((p) => p.ev.id);
@@ -107,30 +173,26 @@ export function useWatcher({ prefs, version, toast }: Options) {
 
   // Reminders, checked every 30 s against the last known registered activities.
   useEffect(() => {
-    if (prefs.reminderMinutes <= 0) return;
+    const leads = [prefs.reminderMinutes, prefs.leaveReminder ? LEAVE_MINUTES : 0];
+    if (leads.every((l) => l <= 0)) return;
     const tick = () => {
-      const now = Date.now();
       const done = read<string[]>(KEYS.reminded, []);
-      let changed = false;
-      for (const ev of mineRef.current) {
-        const key = `${ev.id}@${ev.start}`;
-        const left = (Date.parse(ev.start) - now) / 60_000;
-        if (left > 0 && left <= prefs.reminderMinutes && !done.includes(key)) {
-          const mins = Math.round(left);
-          const body = `${ev.title}\n${hm(ev.start)}–${hm(ev.end)}, ${ev.module.code}`;
-          toast(`Dans ${mins} min : ${ev.title}`);
-          notify(`Dans ${mins} min`, body); // always: a reminder must reach you
-          done.push(key);
-          changed = true;
-        }
+      const due = dueReminders(mineRef.current, leads, Date.now(), done);
+      for (const { target: t, minutes, leave, keys } of due) {
+        const hours = `${hm(t.start)}–${hm(t.end)}`;
+        const body = `${t.title}\n${t.slot ? `Ton créneau : ${hours}` : hours}, ${t.module}`;
+        const title = leave ? `C'est l'heure d'y aller (${minutes} min)` : `Dans ${minutes} min`;
+        toast(`${title} : ${t.title}`);
+        notify(title, body); // always: a reminder must reach you
+        done.push(...keys);
       }
-      if (changed) write(KEYS.reminded, done.slice(-300));
+      if (due.length) write(KEYS.reminded, done.slice(-300));
     };
     tick();
     const id = window.setInterval(tick, 30_000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefs.reminderMinutes]);
+  }, [prefs.reminderMinutes, prefs.leaveReminder]);
 
   return items;
 }

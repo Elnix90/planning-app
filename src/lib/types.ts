@@ -55,6 +55,8 @@ export interface SlotView {
   end: string;
   taken: boolean;
   mine: boolean;
+  /** Free but not open yet: slots fill in order and an earlier block still has room. */
+  locked: boolean;
 }
 
 export interface EventDetail {
@@ -114,6 +116,10 @@ export interface Settings {
   maxOptionalPerDay: number;
   avoidOverlaps: boolean;
   alertDays: number;
+  /** Followed people whose schedule can be shown in Semaine (app only, not in rules.md). */
+  schedules: string[];
+  /** Promotions whose planning can be shown in Semaine, as "cursusCode:promotion". */
+  promotions: string[];
 }
 
 export interface Profile {
@@ -123,4 +129,14 @@ export interface Profile {
   cursus: string;
   semester: number;
   cursusSchoolYear: number;
+}
+
+/** Someone registered to an event (shown in the app only, never sent to the agent). */
+export interface Person {
+  firstname: string;
+  lastname: string;
+  login: string;
+  slot: string | null;
+  me: boolean;
+  followed: boolean;
 }

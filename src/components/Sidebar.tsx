@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { addDays, mondayOf, monthYear, sameDay } from "../lib/format";
+import { sameName, usePeople } from "../lib/followed";
 import { useNow } from "../lib/now";
+import { Avatar } from "./ui";
 import type { Profile } from "../lib/types";
 
 export type Page = "inbox" | "week" | "modules" | "rules" | "settings";
@@ -30,9 +32,11 @@ type Props = {
   writes: boolean;
   onRefresh: () => void;
   onSearch: () => void;
+  /** Followed people with how many activities of the next 4 weeks they share with you. */
+  friends: { name: string; count: number }[];
 };
 
-export function Sidebar({ page, onPage, profile, weekStart, onPickDay, writes, onRefresh, onSearch }: Props) {
+export function Sidebar({ page, onPage, profile, weekStart, onPickDay, writes, onRefresh, onSearch, friends }: Props) {
   return (
     <aside className="hidden w-52 shrink-0 md:flex lg:w-56 flex-col border-r border-line bg-bg-deep/60">
       <div className="px-4 pt-5 pb-4">
@@ -81,6 +85,8 @@ export function Sidebar({ page, onPage, profile, weekStart, onPickDay, writes, o
           onPage("week");
         }}
       />
+
+      <Friends friends={friends} onAdd={() => onPage("rules")} />
 
       <div className="mt-auto space-y-2 border-t border-line px-4 py-3">
         <p className="flex items-center gap-2 text-xs text-muted">
@@ -171,5 +177,45 @@ export function BottomNav({ page, onPage }: { page: Page; onPage: (p: Page) => v
         </button>
       ))}
     </nav>
+  );
+}
+
+/** The people you follow, each in their colour; a click shows the week with that person. */
+function Friends({ friends, onAdd }: { friends: Props["friends"]; onAdd: () => void }) {
+  const { focus, focused } = usePeople();
+  const isFocused = (name: string) => focused !== null && sameName(focused, name);
+  return (
+    <section className="mt-6 min-h-0 overflow-y-auto px-2" aria-label="Personnes suivies">
+      <h2 className="mb-1 px-2.5 text-xs font-medium text-fg">Personnes suivies</h2>
+      {friends.length === 0 ? (
+        <button type="button" onClick={onAdd} className="px-2.5 text-left text-xs text-faint hover:text-accent">
+          Suis des camarades pour voir vos activités communes.
+        </button>
+      ) : (
+        <ul>
+          {friends.map((f) => (
+            <li key={f.name}>
+              <button
+                type="button"
+                onClick={() => focus(f.name)}
+                aria-pressed={isFocused(f.name)}
+                title={isFocused(f.name) ? "Retirer le filtre" : `Voir la semaine avec ${f.name}`}
+                className={`flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] transition-colors ${
+                  isFocused(f.name) ? "bg-line-strong/70 font-medium text-fg" : "text-muted hover:bg-line hover:text-fg"
+                }`}
+              >
+                <Avatar name={f.name} size={20} ring={false} />
+                <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                {f.count > 0 && (
+                  <span className="shrink-0 text-xs text-faint" title={`${f.count} activité(s) ensemble sur 4 semaines`}>
+                    {f.count}
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

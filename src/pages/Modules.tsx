@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { useCached } from "../lib/cache";
 import { moduleColor } from "../lib/colors";
 import { longDay } from "../lib/format";
 import type { ModuleView, Settings } from "../lib/types";
-import { Empty, PageHeader, Pill, Section } from "../components/ui";
+import { Empty, PageHeader, Pill, Section, StaleNotice } from "../components/ui";
 
 const DAY_MS = 86_400_000;
 
@@ -16,16 +16,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? "s" : ""}`;
 type Props = { settings: Settings; version: number };
 
 export function Modules({ settings, version }: Props) {
-  const [modules, setModules] = useState<ModuleView[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setError(null);
-    api
-      .modules()
-      .then(setModules)
-      .catch((e) => setError(String(e)));
-  }, [version]);
+  const { data: modules, error, savedAt } = useCached<ModuleView[]>("modules", version, api.modules);
 
   const header = (
     <PageHeader
@@ -38,7 +29,7 @@ export function Modules({ settings, version }: Props) {
     />
   );
 
-  if (error) return <>{header}<Empty title="Les modules n'ont pas pu être chargés" text={`${error} Réessaie avec Ctrl+R.`} /></>;
+  if (error && !modules) return <>{header}<Empty title="Les modules n'ont pas pu être chargés" text={`${error} Réessaie avec Ctrl+R.`} /></>;
   if (!modules) return <>{header}<Empty title="Chargement des modules…" /></>;
 
   const todo = modules.filter((m) => !m.registered).map((m) => ({ m, left: daysLeft(m.registrationClosesAt) }));
@@ -52,6 +43,7 @@ export function Modules({ settings, version }: Props) {
   return (
     <div className="space-y-8">
       {header}
+      <StaleNotice error={error} savedAt={savedAt} />
 
       {urgent.length > 0 && (
         <Section title="Ferment bientôt" hint={`Dans ${plural(settings.alertDays, "jour")} ou moins`}>

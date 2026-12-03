@@ -1,14 +1,18 @@
 //! Planning desktop app: Tauri shell over `planning-core`.
-//! Every command is a thin wrapper. Network work runs on a blocking thread, one call at a time,
-//! so the UI never freezes and the my.epitech.eu client is never used concurrently.
+//! Every command is a thin wrapper. Network work runs on a blocking thread so the UI never freezes.
+//! The client is shared: independent commands (a week, an activity sheet) run side by side.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use planning_core::advice::Advice;
+use planning_core::attendees::{self, Person};
 use planning_core::client::{default_sso_script, Client};
+use planning_core::parallel::{parallel, MAX_PARALLEL};
 use planning_core::planning::{self, parse_any, ActionResult, EventDetail, EventView, ModuleView};
 use planning_core::rules::{self, Classification, Settings};
 use planning_core::settings;
@@ -16,7 +20,13 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
-type Shared = Mutex<Option<Client>>;
+/// Created at the first command (it may run the SSO login), then shared without holding the lock.
+type Shared = Mutex<Option<Arc<Client>>>;
+
+/// Attendee lists by event, kept 10 minutes: the week view asks for many events at once.
+#[derive(Default)]
+struct AttendeeCache(Mutex<HashMap<i64, (Instant, Vec<Person>)>>);
+const ATTENDEES_TTL: Duration = Duration::from_secs(600);
 
 /// Same reason text as the Python app, so the audit log stays comparable.
 const REASON: &str = "Inscription via l'app Planning";
@@ -25,22 +35,35 @@ fn parse_date(s: &str) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|e| format!("bad date {s}: {e}"))
 }
 
-fn with_client<T>(state: &State<'_, Shared>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-    let mut guard = state.lock().map_err(|_| "client lock poisoned".to_string())?;
-    if guard.is_none() {
-        *guard = Some(Client::new(default_sso_script())?);
-    }
-    match guard.as_mut() {
-        Some(client) => f(client),
-        None => Err("client unavailable".into()),
-    }
+/// Locks even after a panic in another command. A poisoned lock would otherwise turn every later
+/// call into an error until the app restarts; the data behind it (tokens, caches) stays valid.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| {
+        m.clear_poison();
+        poisoned.into_inner()
+    })
+}
+
+fn with_client<T>(state: &State<'_, Shared>, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
+    let client = {
+        let mut guard = lock(state);
+        match guard.as_ref() {
+            Some(c) => c.clone(),
+            None => {
+                let c = Arc::new(Client::new(default_sso_script())?);
+                *guard = Some(c.clone());
+                c
+            }
+        }
+    }; // lock released: the request below does not block the other commands
+    f(&client)
 }
 
 /// Runs a planning call on a blocking thread and returns its result to the UI.
 async fn run<T, F>(app: AppHandle, f: F) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce(&mut Client) -> Result<T, String> + Send + 'static,
+    F: FnOnce(&Client) -> Result<T, String> + Send + 'static,
 {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Shared>();
@@ -134,6 +157,159 @@ fn set_refused(ids: Vec<i64>) -> Result<(), String> {
     settings::save_refused(&ids)
 }
 
+/// Everyone registered to an event (always fresh), followed people first.
+/// Other students' names: shown in the app only, never sent to the MCP server or the agent.
+#[tauri::command]
+async fn event_attendees(app: AppHandle, id: i64) -> Result<Vec<Person>, String> {
+    let people = settings::load().people;
+    let list = run(app.clone(), move |c| attendees::attendees(c, id, &people)).await?;
+    lock(&app.state::<AttendeeCache>().0).insert(id, (Instant::now(), list.clone()));
+    Ok(list)
+}
+
+/// Attendee lists of `ids`: from the 10-minute cache, the others read `MAX_PARALLEL` at a time
+/// (and cached). An event whose list cannot be read is left out; the first error comes along.
+async fn attendee_lists(
+    app: &AppHandle,
+    ids: Vec<i64>,
+    people: &[String],
+) -> Result<(Vec<(i64, Vec<Person>)>, Option<String>), String> {
+    let mut lists: Vec<(i64, Vec<Person>)> = vec![];
+    let mut missing = vec![];
+    {
+        let state = app.state::<AttendeeCache>();
+        let cache = lock(&state.0);
+        for id in ids {
+            match cache.get(&id).filter(|(at, _)| at.elapsed() < ATTENDEES_TTL) {
+                Some((_, l)) => lists.push((id, l.clone())),
+                None => missing.push(id),
+            }
+        }
+    }
+    let mut first_error = None;
+    if !missing.is_empty() {
+        let followed = people.to_vec();
+        let read = run(app.clone(), move |c| {
+            Ok(parallel(&missing, MAX_PARALLEL, |&id| (id, attendees::attendees(c, id, &followed))))
+        })
+        .await?;
+        let state = app.state::<AttendeeCache>();
+        let mut cache = lock(&state.0);
+        for (id, list) in read {
+            match list {
+                Ok(l) => {
+                    cache.insert(id, (Instant::now(), l.clone()));
+                    lists.push((id, l));
+                }
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+    }
+    Ok((lists, first_error))
+}
+
+/// For each event, the full names of the followed people registered to it (events without any are left out).
+/// An event whose list cannot be read is skipped (this information is optional).
+#[tauri::command]
+async fn followed_in(app: AppHandle, ids: Vec<i64>) -> Result<HashMap<i64, Vec<String>>, String> {
+    let people = settings::load().people;
+    if people.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids: Vec<i64> = ids.into_iter().take(150).collect();
+    let (lists, first_error) = attendee_lists(&app, ids, &people).await?;
+    // Nothing could be read at all (offline, session expired): say so rather than "nobody".
+    if let Some(e) = first_error.filter(|_| lists.is_empty()) {
+        return Err(e);
+    }
+    Ok(lists
+        .into_iter()
+        .filter_map(|(id, list)| {
+            let names: Vec<String> = list
+                .iter()
+                // Recomputed from the current rules: the cache may predate a follow / unfollow.
+                .filter(|p| attendees::is_followed(p, &people))
+                .map(|p| format!("{} {}", p.firstname, p.lastname))
+                .collect();
+            (!names.is_empty()).then_some((id, names))
+        })
+        .collect())
+}
+
+/// More activities than this in one period: too many requests to rebuild a schedule (a month of
+/// my cursus is about 110).
+const MAX_SCHEDULE_EVENTS: usize = 400;
+
+/// The activities of a followed person over a period. The API refuses another student's planning
+/// (`student=<login>`: 403), so it is rebuilt from the attendee lists of my own cursus and semester:
+/// those of other cursus answer 403 too, so their activities elsewhere cannot be seen.
+/// Only for someone both followed and ticked in the rules. Like every attendee list, it stays in
+/// the app: never saved to disk, never sent to the MCP server or the agent.
+#[tauri::command]
+async fn person_week(app: AppHandle, name: String, start: String, end: String) -> Result<Vec<WeekItem>, String> {
+    let rules = settings::load();
+    if !rules::schedule_allowed(&rules, &name) {
+        return Err("Cet emploi du temps n'est pas coché dans Règles.".into());
+    }
+    let (start, end) = (parse_date(&start)?, parse_date(&end)?);
+    let events = run(app.clone(), move |c| planning::list_events(c, start, end)).await?;
+    if events.len() > MAX_SCHEDULE_EVENTS {
+        return Err("Période trop longue pour reconstituer un emploi du temps : choisis au plus un mois.".into());
+    }
+    let ids = events.iter().map(|e| e.id).collect();
+    let (lists, first_error) = attendee_lists(&app, ids, &rules.people).await?;
+    if let Some(e) = first_error.filter(|_| lists.is_empty()) {
+        return Err(e);
+    }
+    let who = [name];
+    let theirs: std::collections::HashSet<i64> = lists
+        .iter()
+        .filter(|(_, list)| list.iter().any(|p| attendees::is_followed(p, &who)))
+        .map(|(id, _)| *id)
+        .collect();
+    events
+        .into_iter()
+        .filter(|e| theirs.contains(&e.id))
+        .map(|event| {
+            let rule = rules::classify(&event.title, parse_any(&event.start)?, &rules);
+            Ok(WeekItem { event, rule })
+        })
+        .collect()
+}
+
+/// The activities of a promotion listed in the rules ("cursusCode:promotion"), from the
+/// `promotions` filter of `/events`. Who attends them cannot be read (403 outside my cursus).
+#[tauri::command]
+async fn promotion_week(app: AppHandle, promotion: String, start: String, end: String) -> Result<Vec<WeekItem>, String> {
+    let rules = settings::load();
+    if !rules::promotion_allowed(&rules, &promotion) {
+        return Err("Cette promotion n'est pas dans tes règles.".into());
+    }
+    let (start, end) = (parse_date(&start)?, parse_date(&end)?);
+    run(app, move |c| {
+        planning::list_promotion_events(c, start, end, &promotion)?
+            .into_iter()
+            .map(|event| {
+                let rule = rules::classify(&event.title, parse_any(&event.start)?, &rules);
+                Ok(WeekItem { event, rule })
+            })
+            .collect()
+    })
+    .await
+}
+
+/// Forgets the short read cache of the client (manual refresh: the user wants fresh data).
+#[tauri::command]
+async fn clear_cache(app: AppHandle) -> Result<(), String> {
+    run(app, |c| {
+        c.clear_cache();
+        Ok(())
+    })
+    .await
+}
+
 /// Writes are off unless the app is launched with EPIPLAN_ENABLE_WRITES=1 (the same kill switch as the MCP).
 #[tauri::command]
 fn writes_enabled() -> bool {
@@ -154,7 +330,8 @@ fn main() {
         // Remembers size, position and maximised state between launches.
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
-        .manage(Mutex::new(None::<Client>))
+        .manage(Shared::default())
+        .manage(AttendeeCache::default())
         .invoke_handler(tauri::generate_handler![
             profile,
             week,
@@ -168,6 +345,11 @@ fn main() {
             get_refused,
             set_refused,
             writes_enabled,
+            event_attendees,
+            followed_in,
+            person_week,
+            promotion_week,
+            clear_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Planning");
