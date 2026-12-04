@@ -37,6 +37,8 @@ sudo apt install build-essential curl wget file libwebkit2gtk-4.1-dev libxdo-dev
   libayatana-appindicator3-dev librsvg2-dev
 curl https://sh.rustup.rs -sSf | sh          # Rust
 # Node.js 20 ou plus récent (nvm, ou le paquet de nodesource)
+git clone https://github.com/LriMathis/planning-app.git   # dépôt privé : il faut y avoir accès
+cd planning-app                                            # toutes les commandes suivantes, depuis ce dossier
 npm ci
 npx tauri build --bundles deb                 # puis : sudo apt install ./target/release/bundle/deb/*.deb
 ```
@@ -51,6 +53,8 @@ Lancement à la connexion : Paramètres › Démarrage.
 
 ```sh
 sudo pacman -S --needed webkit2gtk-4.1 libappindicator-gtk3 librsvg rust nodejs npm
+git clone https://github.com/LriMathis/planning-app.git   # dépôt privé : il faut y avoir accès
+cd planning-app                                            # toutes les commandes suivantes, depuis ce dossier
 npm ci && npx tauri build --no-bundle
 install -Dm755 target/release/planning-app ~/.local/bin/planning-app
 ```
